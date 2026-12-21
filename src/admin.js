@@ -178,6 +178,28 @@ async function renderPage(env, msg) {
       <td>${r.all_count}</td><td>${pounds(r.all_pence)}</td><td>${pounds(Math.round(r.all_pence * rate))}</td></tr>`;
   }).join('') || '<tr><td colspan="7">None yet.</td></tr>';
 
+  // Where is each box right now, and where does it need to be next?
+  const whereRows = [];
+  for (const b of boxes.results.filter((x) => x.active)) {
+    const out = await db.prepare(
+      `SELECT k.ref, k.end_date, l.name AS loc FROM bookings k JOIN locations l ON l.id = k.location_id
+        WHERE k.box_id = ? AND k.status = 'confirmed' AND k.start_date <= ? AND k.end_date >= ? LIMIT 1`
+    ).bind(b.id, today, today).first();
+    const next = await db.prepare(
+      `SELECT k.ref, k.start_date, k.location_id, l.name AS loc FROM bookings k JOIN locations l ON l.id = k.location_id
+        WHERE k.box_id = ? AND k.status = 'confirmed' AND k.start_date > ? ORDER BY k.start_date LIMIT 1`
+    ).bind(b.id, today).first();
+    const now = out
+      ? `<strong>Out on hire</strong> (${e(out.ref)}), back ${e(out.end_date)} to ${e(out.loc)}`
+      : `At ${e(b.location_name)}`;
+    let nextText = 'No upcoming booking';
+    if (next) {
+      nextText = `${e(next.ref)} collects ${e(next.start_date)} at ${e(next.loc)}`;
+      if (next.location_id !== b.location_id) nextText += ` <strong style="color:#a1281b">⚠ needs moving to ${e(next.loc)}</strong>`;
+    }
+    whereRows.push(`<tr${out ? ' class="out"' : ''}><td>${e(b.label)}<br><small>${e(BOX_TYPES[b.type])}</small></td><td>${now}</td><td>${nextText}</td></tr>`);
+  }
+
   const locOptions = locations.results.filter((l) => l.active)
     .map((l) => `<option value="${l.id}">${e(l.name)} (${e(l.city)})</option>`).join('');
   const typeOptions = Object.entries(BOX_TYPES).map(([id, n]) => `<option value="${id}">${e(n)}</option>`).join('');
@@ -211,6 +233,10 @@ async function renderPage(env, msg) {
 <h1>BikeBoxHire.io admin</h1>
 <small>Yellow rows: box is out now. Faded rows: returned. Refunds are done in the Stripe dashboard.</small>
 ${msg ? `<div class="msg">${e(msg)}</div>` : ''}
+
+<h2>Where are the boxes?</h2>
+<small>Based on bookings. "Needs moving" means the next customer collects from a different place than where the box is kept: move it, then use "Move" under Boxes.</small>
+<table><tr><th>Box</th><th>Right now</th><th>Next</th></tr>${whereRows.join('') || '<tr><td colspan="3">No boxes yet.</td></tr>'}</table>
 
 <h2>Bookings</h2>
 <table><tr><th>Ref</th><th>Dates</th><th>Box</th><th>Customer</th><th>Paid</th><th>Actions</th></tr>${bookingRows}</table>
