@@ -212,3 +212,26 @@ h2.script { font-size: 28px; margin: 0 0 20px; }
   .bbh-footer__star { display: none; }
   .bbh-footer__columns { gap: 32px; }
 }
+
+/* ---------- Booking page ---------- */
+.booking fieldset { border: none; padding: 0; margin: 0 0 12px; }
+.booking legend { font-weight: 700; font-size: 18px; margin-bottom: 10px; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.choice { position: relative; }
+.choice input { position: absolute; opacity: 0; }
+.choice span {
+  display: block; height: 100%;
+  padding: 16px; background: var(--white);
+  border: 1px solid var(--ink); cursor: pointer;
+}
+.choice span small { display: block; color: var(--ink-soft); margin-top: 4px; }
+.choice input:checked + span { background: var(--ink); color: var(--white); }
+.choice input:checked + span small { color: #ddd; }
+.choice input:focus-visible + span { outline: 3px solid var(--yellow); }
+.choice input:disabled + span { opacity: 0.4; cursor: default; }
+.hint { font-size: 14px; color: var(--ink-soft); margin: 6px 0 0; }
+.check { display: flex; gap: 10px; font-size: 14px; align-items: flex-start; }
+.check input { margin-top: 4px; }
+.summary { background: var(--yellow); padding: 16px 20px; border: 1px solid var(--ink); }
+.summary strong { font-size: 20px; }
+.details-list { text-align: left; display: inline-block; margin: 16px 0; }

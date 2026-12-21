@@ -35,14 +35,52 @@
 
 <main>
 <section class="section">
-  <div class="container narrow center">
-    <h1 class="script">Hire a bike box today</h1>
-    <!-- PHASE 2: our own booking form replaces this block.
-         Until it is live, this sends people to the current booking page. -->
-    <p class="lead">Our new booking page is on its way. For now, bookings are taken on our current booking page.</p>
-    <p><a class="btn" href="https://book.bikeboxhire.io/">Book now</a></p>
+  <div class="container narrow">
+    <h1 class="script center">Hire a bike box today</h1>
+    <div class="form-status error center" id="cancelNote" hidden>Payment cancelled. Your box hasn't been booked, so you can try again below.</div>
+
+    <form class="form booking" id="bookingForm" novalidate>
+      <fieldset>
+        <legend>1. Choose your box</legend>
+        <div class="choices" id="typeChoices"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>2. How long?</legend>
+        <div class="choices" id="hireChoices"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>3. Collection day</legend>
+        <div class="field">
+          <label for="start">Collections are on Tuesdays and Thursdays</label>
+          <input type="date" id="start" name="start" required>
+        </div>
+        <p class="hint" id="returnHint"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>4. Collection point</legend>
+        <div class="choices" id="locationChoices"><p class="hint">Choose a box, hire length and date to see where it's available.</p></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>5. Your details</legend>
+        <div class="field"><label for="name">Full name (as on your ID)</label><input id="name" name="name" autocomplete="name" required></div>
+        <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required></div>
+        <div class="field"><label for="phone">Mobile (for collection day)</label><input id="phone" name="phone" type="tel" autocomplete="tel"></div>
+        <label class="check"><input type="checkbox" id="terms" required>
+          I confirm I have read and agree to the BikeBoxHire.io <a href="/terms/" target="_blank">Terms &amp; Conditions</a>, including the damage deposit terms and storage of my card for damage charges, cancellation windows, and GPS tracker conditions.</label>
+      </fieldset>
+
+      <div class="summary" id="summary" hidden></div>
+      <button class="btn" type="submit" id="payBtn" disabled>Continue to payment</button>
+      <p class="hint">You'll pay the hire fee securely with Stripe. No deposit is taken: your card is saved and only charged (up to £200) for damage or a late return.</p>
+      <div class="form-status" id="bookStatus" role="status"></div>
+    </form>
   </div>
 </section>
+<script src="/js/book.js"></script>
 </main>
 
 <!-- ===== Site footer (same on every page) ===== -->

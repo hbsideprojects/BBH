@@ -6,8 +6,14 @@
  *     are redirected to the matching page on bikeboxhire.io.
  *  2. Forms: POST /api/enquiry saves the message in our own database (D1)
  *     and emails it to us. This replaces Formspree.
- *  3. Everything else: serve the page from the /public folder.
+ *  3. Bookings: /api/... routes run our own booking system (replaces
+ *     Booqable). See src/booking.js.
+ *  4. /admin: Hugo's password-protected admin page. See src/admin.js.
+ *  5. Everything else: serve the page from the /public folder.
  */
+import { handleEnquiry } from './enquiry.js';
+import { bookingOptions, availability, checkout, bookingStatus, stripeWebhook, json } from './booking.js';
+import { handleAdmin } from './admin.js';
 
 const SITE = 'https://bikeboxhire.io';
 
@@ -34,84 +40,25 @@ export default {
       return Response.redirect(SITE + target + url.search, 301);
     }
 
-    // 2. Form submissions
-    if (url.pathname === '/api/enquiry') {
-      if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
-      return handleEnquiry(request, env);
+    // 2-4. Our backend routes
+    const route = `${request.method} ${url.pathname}`;
+    try {
+      switch (route) {
+        case 'POST /api/enquiry': return await handleEnquiry(request, env);
+        case 'GET /api/booking-options': return await bookingOptions(env);
+        case 'GET /api/availability': return await availability(request, env);
+        case 'POST /api/checkout': return await checkout(request, env);
+        case 'GET /api/booking': return await bookingStatus(request, env);
+        case 'POST /api/stripe-webhook': return await stripeWebhook(request, env);
+      }
+      if (url.pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+      if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return await handleAdmin(request, env);
+    } catch (err) {
+      console.error('Unhandled error', route, err.stack || err);
+      return json({ error: 'Something went wrong. Please email hello@bikeboxhire.io.' }, 500);
     }
 
-    // 3. Normal pages and images
+    // 5. Normal pages and images
     return env.ASSETS.fetch(request);
   },
 };
-
-const FORM_TYPES = ['contact', 'partner'];
-const FIELDS = ['name', 'email', 'phone', 'company', 'location', 'boxes', 'message'];
-
-async function handleEnquiry(request, env) {
-  let form;
-  try {
-    form = await request.formData();
-  } catch {
-    return json({ error: 'Invalid form' }, 400);
-  }
-
-  // Spam trap: the hidden "website" field is only ever filled in by bots.
-  // Pretend it worked so the bot moves on.
-  if ((form.get('website') || '').trim()) return json({ ok: true });
-
-  const type = String(form.get('form_type') || '');
-  const data = {};
-  for (const f of FIELDS) data[f] = String(form.get(f) || '').trim().slice(0, 4000);
-
-  if (!FORM_TYPES.includes(type)) return json({ error: 'Unknown form' }, 400);
-  if (!data.name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(data.email)) {
-    return json({ error: 'Name and a valid email are required' }, 400);
-  }
-  if (type === 'contact' && !data.message) return json({ error: 'Message is required' }, 400);
-
-  // Save it first, so nothing is lost even if the email fails.
-  await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS enquiries (
-       id INTEGER PRIMARY KEY AUTOINCREMENT,
-       created_at TEXT NOT NULL DEFAULT (datetime('now')),
-       form_type TEXT NOT NULL, name TEXT, email TEXT, phone TEXT,
-       company TEXT, location TEXT, boxes TEXT, message TEXT)`
-  ).run();
-  await env.DB.prepare(
-    `INSERT INTO enquiries (form_type, name, email, phone, company, location, boxes, message)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(type, data.name, data.email, data.phone, data.company, data.location, data.boxes, data.message).run();
-
-  // Then email it to us. Replying to the email goes straight to the sender.
-  const subject = type === 'partner'
-    ? `New partner info pack request: ${data.company || data.name}`
-    : `New website message from ${data.name}`;
-  const lines = FIELDS.filter((f) => data[f]).map((f) => `${f}: ${data[f]}`);
-  try {
-    await env.EMAIL.send({
-      from: { email: env.MAIL_FROM, name: 'BikeBoxHire.io website' },
-      to: env.NOTIFY_TO,
-      replyTo: data.email,
-      subject,
-      text: lines.join('\n'),
-      html: '<p>' + lines.map(escapeHtml).join('<br>') + '</p>',
-    });
-  } catch (err) {
-    // Saved in the database already, so don't show the visitor an error.
-    console.error('Email send failed', err.code, err.message);
-  }
-
-  return json({ ok: true });
-}
-
-function json(body, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  });
-}
-
-function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
