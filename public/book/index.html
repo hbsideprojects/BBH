@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Book Your Bike Box | BikeBoxHire.io</title>
+<meta name="description" content="Hire a hard-shell bike box for your next race or cycling trip. 7-day and 10-day hire, pickup across Edinburgh and Glasgow.">
+<link rel="canonical" href="https://bikeboxhire.io/book/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="BikeBoxHire.io">
+<meta property="og:title" content="Book Your Bike Box | BikeBoxHire.io">
+<meta property="og:description" content="Hire a hard-shell bike box for your next race or cycling trip. 7-day and 10-day hire, pickup across Edinburgh and Glasgow.">
+<meta property="og:url" content="https://bikeboxhire.io/book/">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css">
+<link rel="icon" href="/img/logo.png">
+</head>
+<body>
+<!-- ===== Site header (same on every page) ===== -->
+<header class="site-header">
+  <a class="site-header__logo" href="/"><img src="/img/logo.png" alt="BikeBoxHire.io home"></a>
+  <button class="nav-toggle" aria-expanded="false" aria-controls="siteNav">Menu</button>
+  <nav class="site-nav" id="siteNav">
+    <a href="/how-it-works/">How it works</a>
+    <a href="/pricing/">Pricing</a>
+    <a href="/faq/">FAQ</a>
+    <a href="/bike-shop-partner/">For cycling shops</a>
+    <a href="/about/">About</a>
+    <a href="/contact/">Contact</a>
+    <a class="btn" href="/book/">Hire a bike box</a>
+  </nav>
+</header>
+
+<main>
+<section class="section">
+  <div class="container narrow center">
+    <h1 class="script">Hire a bike box today</h1>
+    <!-- PHASE 2: our own booking form replaces this block.
+         Until it is live, this sends people to the current booking page. -->
+    <p class="lead">Our new booking page is on its way. For now, bookings are taken on our current booking page.</p>
+    <p><a class="btn" href="https://book.bikeboxhire.io/">Book now</a></p>
+  </div>
+</section>
+</main>
+
+<!-- ===== Site footer (same on every page) ===== -->
+<footer class="bbh-footer">
+  <div class="bbh-footer__band"><img src="/img/bbh-footer-tarmac.png" alt=""></div>
+  <div class="bbh-footer__links">
+    <img class="bbh-footer__star" src="/img/bbh-star-left.png" alt="">
+    <div class="bbh-footer__columns">
+      <div class="bbh-footer__col">
+        <h4>Bike Box Hire</h4>
+        <ul>
+          <li><a href="/how-it-works/">How it works</a></li>
+          <li><a href="/faq/">FAQ</a></li>
+          <li><a href="/book/">Hire a bike box</a></li>
+        </ul>
+      </div>
+      <div class="bbh-footer__col">
+        <h4>For Cycling shops</h4>
+        <ul><li><a href="/bike-shop-partner/">Request Info</a></li></ul>
+      </div>
+      <div class="bbh-footer__col">
+        <h4>About us</h4>
+        <ul>
+          <li><a href="/about/">About</a></li>
+          <li><a href="/contact/">Contact</a></li>
+          <li><a href="/terms/">Terms and Conditions</a></li>
+        </ul>
+      </div>
+    </div>
+    <img class="bbh-footer__star" src="/img/bbh-star-right.png" alt="">
+  </div>
+  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved.</div>
+</footer>
+<script>
+  // Mobile menu toggle
+  document.querySelector('.nav-toggle').addEventListener('click', function () {
+    var nav = document.getElementById('siteNav');
+    var open = nav.classList.toggle('open');
+    this.setAttribute('aria-expanded', open);
+  });
+</script>
+</body>
+</html>

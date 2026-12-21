@@ -1,0 +1,214 @@
+/* =============================================================
+   BikeBoxHire.io — shared styles for every page
+   Colours and fonts match the original Canva site.
+   Change a colour once here and it changes everywhere.
+   ============================================================= */
+:root {
+  --blush: #fff4ef;
+  --cream: #fbece3;
+  --yellow: #f0e79a;
+  --ink: #2b2b23;
+  --ink-soft: #55523f;
+  --line: rgba(43, 43, 35, 0.2);
+  --white: #ffffff;
+  --script: 'Beth Ellen', cursive;
+  --sans: 'Work Sans', sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--blush);
+  font-family: var(--sans);
+  color: var(--ink);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+img { max-width: 100%; height: auto; }
+a { color: var(--ink); }
+
+/* ---------- Header / navigation ---------- */
+.site-header {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 24px;
+}
+.site-header__logo img { width: 150px; display: block; }
+.site-nav { display: flex; align-items: center; gap: 28px; }
+.site-nav a {
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 500;
+}
+.site-nav a:hover, .site-nav a[aria-current="page"] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.nav-toggle {
+  display: none;
+  background: none;
+  border: 1px solid var(--ink);
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--ink);
+  color: var(--white) !important;
+  text-decoration: none !important;
+  padding: 14px 26px;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  border: none;
+  cursor: pointer;
+}
+.btn:hover { opacity: 0.88; }
+.btn img { width: 16px; height: 16px; }
+.btn--ghost {
+  background: transparent;
+  color: var(--ink) !important;
+  border: 1px solid var(--ink);
+}
+.btn[disabled] { opacity: 0.5; cursor: default; }
+
+/* ---------- Layout ---------- */
+.section { position: relative; padding: 72px 24px; }
+.section--yellow { background: var(--yellow); }
+.section--cream { background: var(--cream); }
+.container { position: relative; z-index: 2; max-width: 1100px; margin: 0 auto; }
+.narrow { max-width: 760px; margin: 0 auto; }
+.center { text-align: center; }
+
+.script { font-family: var(--script); font-weight: 400; }
+h1, h2, h3 { line-height: 1.2; }
+h1.script { font-size: 34px; margin: 0 0 16px; }
+h2.script { font-size: 28px; margin: 0 0 20px; }
+.display {
+  font-size: clamp(32px, 5vw, 56px);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: -0.5px;
+  margin: 0 0 16px;
+}
+.lead { font-size: 18px; color: var(--ink-soft); }
+
+.shape { position: absolute; z-index: 0; pointer-events: none; }
+
+/* ---------- Hero ---------- */
+.hero { padding: 48px 24px 88px; overflow: hidden; }
+.hero .shape-a { top: 0; right: 0; width: 620px; }
+.hero .shape-b { bottom: 0; left: -40px; width: 420px; }
+.hero__tagline { font-family: var(--script); font-size: 24px; margin: 0 0 20px; }
+.hero__actions { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 28px; }
+.ticks { list-style: none; padding: 0; margin: 24px 0 0; }
+.ticks li { padding-left: 28px; position: relative; margin: 8px 0; }
+.ticks li::before { content: '✓'; position: absolute; left: 0; font-weight: 700; }
+
+/* ---------- Cards ---------- */
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; }
+.grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 24px; }
+.card {
+  background: var(--white);
+  border: 1px solid var(--ink);
+  padding: 28px;
+}
+.card h3 { margin: 0 0 8px; font-size: 20px; }
+.price { font-size: 44px; font-weight: 700; margin: 4px 0; }
+.price small { font-size: 15px; font-weight: 500; color: var(--ink-soft); }
+
+/* ---------- Steps (How it works) ---------- */
+.steps { list-style: none; counter-reset: step; padding: 0; margin: 0; }
+.steps li {
+  counter-increment: step;
+  position: relative;
+  padding: 0 0 36px 72px;
+  border-left: 1px solid var(--line);
+  margin-left: 22px;
+}
+.steps li:last-child { border-left-color: transparent; }
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: -23px; top: -4px;
+  width: 46px; height: 46px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--white);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 700;
+}
+.steps h3 { margin: 4px 0 8px; font-size: 20px; }
+
+/* ---------- Forms ---------- */
+.form { display: grid; gap: 16px; text-align: left; }
+.field label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.field input, .field textarea, .field select {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--ink);
+  background: var(--white);
+  font-family: var(--sans);
+  font-size: 15px;
+  color: var(--ink);
+}
+.field textarea { min-height: 140px; resize: vertical; }
+.hp { position: absolute; left: -9999px; }   /* spam trap, hidden from people */
+.form-status { font-size: 14px; min-height: 20px; }
+.form-status.error { color: #a1281b; }
+.form-status.ok { color: #2a6b2a; }
+
+/* ---------- Footer ---------- */
+.bbh-footer__band img { width: 100%; display: block; }
+.bbh-footer__links {
+  background: var(--cream);
+  padding: 48px 24px 32px;
+  display: flex; align-items: center; justify-content: center;
+  gap: 40px; flex-wrap: wrap;
+}
+.bbh-footer__star { width: 46px; height: 46px; opacity: 0.9; }
+.bbh-footer__columns { display: flex; gap: 64px; flex-wrap: wrap; justify-content: center; text-align: center; }
+.bbh-footer__col h4 { font-family: var(--script); font-size: 21px; font-weight: 400; margin: 0 0 14px; }
+.bbh-footer__col ul { list-style: none; margin: 0; padding: 0; }
+.bbh-footer__col li { margin: 8px 0; }
+.bbh-footer__col a { font-size: 16px; text-underline-offset: 3px; }
+.bbh-footer__copyright {
+  border-top: 1px solid rgba(0, 0, 0, 0.15);
+  text-align: center;
+  padding: 16px 24px 28px;
+  background: var(--cream);
+  font-size: 11px;
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 760px) {
+  .nav-toggle { display: block; }
+  .site-nav {
+    display: none;
+    position: absolute; top: 100%; left: 0; right: 0;
+    flex-direction: column; align-items: flex-start;
+    background: var(--blush);
+    padding: 16px 24px 24px;
+    border-bottom: 1px solid var(--line);
+  }
+  .site-nav.open { display: flex; }
+  .hero .shape-a { width: 260px; }
+  .hero .shape-b { width: 180px; }
+  .section { padding: 56px 20px; }
+  .bbh-footer__star { display: none; }
+  .bbh-footer__columns { gap: 32px; }
+}

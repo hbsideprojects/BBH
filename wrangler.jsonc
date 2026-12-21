@@ -1,0 +1,32 @@
+// Cloudflare settings for bikeboxhire.io.
+// Cloudflare reads this file every time GitHub `main` changes and redeploys.
+{
+  "name": "bikeboxhire",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+
+  // The website pages and images live in /public
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash",
+    // Send every request through src/worker.js first, so old subdomains
+    // can be redirected and forms can be handled.
+    "run_worker_first": true
+  },
+
+  // Our own database for form submissions (and, in phase 2, bookings).
+  // No id needed: Cloudflare creates the database on first deploy.
+  "d1_databases": [{ "binding": "DB", "database_name": "bikeboxhire" }],
+
+  // Cloudflare Email Service, used to email form submissions to us.
+  "send_email": [{ "name": "EMAIL" }],
+
+  "vars": {
+    "NOTIFY_TO": "hello@bikeboxhire.io",
+    "MAIL_FROM": "website@bikeboxhire.io"
+  },
+
+  "observability": { "enabled": true }
+}
