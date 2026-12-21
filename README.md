@@ -15,7 +15,7 @@ Replaces the Canva site, Formspree and (in phase 2) Booqable.
 | `src/booking.js` | Our booking system: availability, Stripe checkout, confirmation emails |
 | `src/admin.js` | The password-protected admin page at /admin (bookings, boxes, collection points, per-shop commission, damage charges) |
 | `src/enquiry.js` | Website forms: saves them and emails hello@bikeboxhire.io |
-| `src/stripe.js`, `src/email.js`, `src/db.js` | Helpers for Stripe, email and the database tables |
+| `src/stripe.js`, `src/email.js`, `src/db.js` | Helpers for Stripe, email (via Resend) and the database tables |
 | `wrangler.jsonc` | Cloudflare settings (database, email, which folder holds the pages) |
 
 The header and footer are copied into each page. If you change a menu link,
@@ -46,7 +46,9 @@ Then open http://localhost:8787. Emails are simulated locally, not sent.
    - `STRIPE_WEBHOOK_SECRET`: Stripe → Developers → Webhooks → add endpoint
      `https://bikeboxhire.io/api/stripe-webhook` with events
      `checkout.session.completed` and `checkout.session.expired`, then copy its signing secret
-4. Email: Cloudflare → Email Service → enable sending for bikeboxhire.io.
+   - `RESEND_API_KEY`: from resend.com → API Keys
+4. Email: in Resend, add and verify the domain bikeboxhire.io (it gives you
+   DNS records to paste into Cloudflare DNS).
 5. Open /admin, add your collection points, then your boxes.
 
 ## How the deposit works

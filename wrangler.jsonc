@@ -20,9 +20,6 @@
   // No id needed: Cloudflare creates the database on first deploy.
   "d1_databases": [{ "binding": "DB", "database_name": "bikeboxhire" }],
 
-  // Cloudflare Email Service, used to email form submissions to us.
-  "send_email": [{ "name": "EMAIL" }],
-
   "vars": {
     "NOTIFY_TO": "hello@bikeboxhire.io",
     "MAIL_FROM": "website@bikeboxhire.io",
@@ -33,7 +30,7 @@
     "SHOP_COMMISSION": "0.25"    // bike shop commission shown on the admin page
   },
   // Secrets (set in Cloudflare, never here): STRIPE_SECRET_KEY,
-  // STRIPE_WEBHOOK_SECRET, ADMIN_PASSWORD
+  // STRIPE_WEBHOOK_SECRET, ADMIN_PASSWORD, RESEND_API_KEY (emails via resend.com)
 
   "observability": { "enabled": true }
 }
