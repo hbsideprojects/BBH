@@ -1,5 +1,5 @@
 // Cloudflare settings for bikeboxhire.io.
-// Cloudflare reads this file every time GitHub `main` changes and redeploys.
+// Cloudflare reads this file every time the production branch (`rebuild` for now, `main` after launch) changes, and redeploys.
 {
   "name": "bikeboxhire",
   "main": "src/worker.js",

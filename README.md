@@ -21,7 +21,7 @@ Replaces the Canva site, Formspree and (in phase 2) Booqable.
 The header and footer are copied into each page. If you change a menu link,
 change it in every `index.html` (or ask Claude to).
 
-## Until switch-over
+## Until launch
 
 The files in the repo root (`index.html`, `request-info-pack.html`, `assets/`)
 are still what GitHub Pages serves at faq.bikeboxhire.io. Leave them until
