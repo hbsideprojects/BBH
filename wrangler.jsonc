@@ -5,6 +5,10 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
 
+  // Keep the free preview address (bikeboxhire.<account>.workers.dev) on,
+  // so the site can be tested before it goes on bikeboxhire.io.
+  "workers_dev": true,
+
   // The website pages and images live in /public
   "assets": {
     "directory": "./public",
