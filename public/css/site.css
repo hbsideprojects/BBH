@@ -1,3 +1,13 @@
+/* Title font: Zing Rust Demo Base by Fontfabric (free licence allows
+   web use with @font-face). The file is added at launch, once this repo is
+   private, because the licence doesn't allow redistributing the font file.
+   Until then the browser falls back to Rubik Dirt automatically. */
+@font-face {
+  font-family: 'Zing Rust Base';
+  src: url('/fonts/zing-rust-demo-base.woff2') format('woff2');
+  font-display: swap;
+}
+
 /* =============================================================
    BikeBoxHire.io — shared styles for every page
    Colours and fonts match the original Canva site.
@@ -14,8 +24,8 @@
   /* Fonts from the Canva design (Hugo, 28 Dec 2026):
      Title: Zing Rust Base 79px | Headings: Beth Ellen 25px
      Subheadings: Work Sans 20px | Body: Work Sans 15px
-     Zing Rust is a paid font. Until a web licence is bought and the file
-     added to /fonts, the free look-alike Rubik Dirt is used instead. */
+     Zing Rust uses the free demo cut (see @font-face above); Rubik Dirt
+     is the fallback until the font file is added. */
   --title: 'Zing Rust Base', 'Rubik Dirt', 'Work Sans', sans-serif;
   --script: 'Beth Ellen', cursive;
   --sans: 'Work Sans', sans-serif;
