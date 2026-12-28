@@ -11,8 +11,18 @@
   --ink-soft: #55523f;
   --line: rgba(43, 43, 35, 0.2);
   --white: #ffffff;
+  /* Fonts from the Canva design (Hugo, 28 Dec 2026):
+     Title: Zing Rust Base 79px | Headings: Beth Ellen 25px
+     Subheadings: Work Sans 20px | Body: Work Sans 15px
+     Zing Rust is a paid font. Until a web licence is bought and the file
+     added to /fonts, the free look-alike Rubik Dirt is used instead. */
+  --title: 'Zing Rust Base', 'Rubik Dirt', 'Work Sans', sans-serif;
   --script: 'Beth Ellen', cursive;
   --sans: 'Work Sans', sans-serif;
+  --size-title: clamp(40px, 6vw, 79px);
+  --size-heading: clamp(21px, 2.4vw, 25px);
+  --size-sub: clamp(17px, 1.8vw, 20px);
+  --size-body: 15px;
 }
 
 * { box-sizing: border-box; }
@@ -22,6 +32,7 @@ body {
   background: var(--blush);
   font-family: var(--sans);
   color: var(--ink);
+  font-size: var(--size-body);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
@@ -96,16 +107,17 @@ a { color: var(--ink); }
 
 .script { font-family: var(--script); font-weight: 400; }
 h1, h2, h3 { line-height: 1.2; }
-h1.script { font-size: 34px; margin: 0 0 16px; }
-h2.script { font-size: 28px; margin: 0 0 20px; }
+h1.script, h2.script { font-size: var(--size-heading); margin: 0 0 18px; }
 .display {
-  font-size: clamp(32px, 5vw, 56px);
-  font-weight: 700;
+  font-family: var(--title);
+  font-size: var(--size-title);
+  font-weight: 400;
   text-transform: uppercase;
-  letter-spacing: -0.5px;
+  line-height: 1.05;
   margin: 0 0 16px;
 }
-.lead { font-size: 18px; color: var(--ink-soft); }
+.lead { font-size: var(--size-sub); color: var(--ink-soft); }
+.card h3, .steps h3 { font-size: var(--size-sub); }
 
 .shape { position: absolute; z-index: 0; pointer-events: none; }
 
@@ -127,7 +139,7 @@ h2.script { font-size: 28px; margin: 0 0 20px; }
   border: 1px solid var(--ink);
   padding: 28px;
 }
-.card h3 { margin: 0 0 8px; font-size: 20px; }
+.card h3 { margin: 0 0 8px; }
 .price { font-size: 44px; font-weight: 700; margin: 4px 0; }
 .price small { font-size: 15px; font-weight: 500; color: var(--ink-soft); }
 
@@ -152,7 +164,7 @@ h2.script { font-size: 28px; margin: 0 0 20px; }
   display: flex; align-items: center; justify-content: center;
   font-weight: 700;
 }
-.steps h3 { margin: 4px 0 8px; font-size: 20px; }
+.steps h3 { margin: 4px 0 8px; }
 
 /* ---------- Forms ---------- */
 .form { display: grid; gap: 16px; text-align: left; }
