@@ -16,6 +16,7 @@
  *  - Enquiries: form messages and card charges
  */
 import { ensureSchema } from './db.js';
+import { recordEvent, EVENT_NAMES, sourceName, makeTagCode, setPin } from './nfc.js';
 import { stripe } from './stripe.js';
 import { escapeHtml as e } from './email.js';
 import { BOX_TYPES, HIRES, BUSY, WEEKDAYS, DEFAULT_OPEN_DAYS, addDays, pounds, todayUK, getRules, returnDate, dayList, openDays, blockedPeriods } from './booking.js';
@@ -135,11 +136,28 @@ async function handleAction(path, f, env) {
     return `Added booking ${ref}: collect ${start}, return ${end}`;
   }
 
-  if (path === '/admin/booking/collected' || path === '/admin/booking/returned') {
-    const col = path.endsWith('collected') ? 'collected_at' : 'returned_at';
-    await db.prepare(`UPDATE bookings SET ${col} = CASE WHEN ${col} IS NULL THEN datetime('now') ELSE NULL END WHERE id = ?`)
-      .bind(Number(get('id'))).run();
-    return col === 'collected_at' ? 'Collection updated' : 'Return updated';
+  if (path === '/admin/booking/event') {
+    // Mark a step by hand, e.g. when a tap was missed, or check in a self-storage return
+    const event = get('event');
+    if (!['collected', 'dropped_off', 'checked_ok', 'checked_damaged'].includes(event)) throw new Error('Unknown step');
+    if (event === 'checked_damaged' && !get('note')) throw new Error('Please say what is damaged');
+    const k = await db.prepare(`SELECT * FROM bookings WHERE id = ?`).bind(Number(get('id'))).first();
+    if (!k) throw new Error('Booking not found');
+    await recordEvent(env, k.id, event, 'admin', { locationId: k.location_id, note: get('note') || null });
+    return `${k.ref}: ${EVENT_NAMES[event]}`;
+  }
+
+  if (path === '/admin/booking/reopen') {
+    await db.prepare(`UPDATE bookings SET returned_at = NULL, return_condition = NULL WHERE id = ?`).bind(Number(get('id'))).run();
+    await db.prepare(`INSERT INTO booking_events (booking_id, event, source, note) VALUES (?, 'reopened', 'admin', 'Check-in undone')`).bind(Number(get('id'))).run();
+    return 'Check-in undone: the booking is open again';
+  }
+
+  if (path === '/admin/location/pin') {
+    const pin = get('pin');
+    if (!/^\d{6,8}$/.test(pin)) throw new Error('The PIN must be 6 to 8 digits');
+    await setPin(env, Number(get('id')), pin);
+    return 'Staff PIN saved. Give it to the shop; their phones remember it after the first use.';
   }
 
   if (path === '/admin/booking/cancel') {
@@ -232,6 +250,8 @@ async function renderPage(env, params) {
  .tl th.box{min-width:150px;text-align:left;padding:4px 8px;font-size:13px;position:sticky;left:0;background:#fff;z-index:1}
  .tl .wk{background:#faf8f6} .tl .today{outline:2px solid #000;outline-offset:-2px} .tl .bk{background:#2b2b23;color:#fff} .tl .clean{background:#c9c4bf}
  .tl .blk{background:repeating-linear-gradient(45deg,#f3b9ae,#f3b9ae 4px,#fff 4px,#fff 8px)} .tl .pend{background:#f2ee9e}
+ .tline span{white-space:nowrap} .tline .bad{color:#a1281b;font-weight:600} .tline .todo{color:#a1281b}
+ code{background:#f3f1ee;padding:2px 5px;font-size:12px;user-select:all}
  .legend{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0;font-size:13px} .legend i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:5px}
 </style></head><body>
 <nav class="top"><strong>BIKEBOXHIRE.IO</strong>${TABS.map(([id, name]) =>
@@ -246,8 +266,10 @@ const btn = (action, id, label, back, confirmText, cls = '') =>
   `<input type="hidden" name="id" value="${id}"><input type="hidden" name="back" value="${back}"><button class="${cls}">${label}</button></form>`;
 const short = (ymd) => new Date(ymd + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const statusPill = (k, today) => {
-  if (k.status === 'confirmed' && k.end_date < today && !k.returned_at) return '<span class="pill late">Late</span>';
-  if (k.status === 'confirmed' && k.returned_at) return '<span class="pill">Returned</span>';
+  if (k.status === 'confirmed' && k.return_condition === 'damaged') return '<span class="pill late">Returned damaged</span>';
+  if (k.status === 'confirmed' && k.returned_at) return '<span class="pill">Returned OK</span>';
+  if (k.status === 'confirmed' && k.dropped_off_at) return '<span class="pill pending">Dropped off: check it</span>';
+  if (k.status === 'confirmed' && k.end_date < today) return '<span class="pill late">Late</span>';
   if (k.status === 'confirmed' && k.collected_at) return '<span class="pill confirmed">Out</span>';
   const names = { confirmed: 'Booked', pending: 'At checkout', cancelled: 'Cancelled', expired: 'Not paid' };
   return `<span class="pill ${k.status}">${names[k.status] || e(k.status)}</span>`;
@@ -259,7 +281,7 @@ function bookingTable(rows, today, back, { actions = true } = {}) {
   if (!rows.length) return '<div class="empty">No bookings.</div>';
   return `<table><tr><th>Ref</th><th>Status</th><th>Collect → return</th><th>Box</th><th>Client</th><th>Price</th>${actions ? '<th>Actions</th>' : ''}</tr>` +
     rows.map((k) => {
-      const late = k.status === 'confirmed' && k.end_date < today && !k.returned_at;
+      const late = k.status === 'confirmed' && k.end_date < today && !k.returned_at && !k.dropped_off_at;
       const cls = late ? 'late' : k.returned_at || k.end_date < today ? 'past' : k.start_date <= today && k.status === 'confirmed' ? 'out' : '';
       const charge = k.stripe_payment_method_id
         ? `<form method="post" action="/admin/booking/charge" class="inline" onsubmit="return confirm('Charge this customer\\'s saved card?')">
@@ -267,14 +289,47 @@ function bookingTable(rows, today, back, { actions = true } = {}) {
              <input name="reason" placeholder="Reason, e.g. cracked shell" required><button>Charge card</button></form>`
         : '<small>no saved card</small>';
       const act = k.status !== 'confirmed' ? '' :
-        btn('/admin/booking/collected', k.id, k.collected_at ? '✓ Collected' : 'Mark collected', back) +
-        btn('/admin/booking/returned', k.id, k.returned_at ? '✓ Returned' : 'Mark returned', back) + '<br>' + charge + ' ' +
+        stepButtons(k, back) + '<br>' + charge + ' ' +
         btn('/admin/booking/cancel', k.id, 'Cancel', back, `Cancel ${k.ref}? This frees the box. Refund in Stripe separately.`);
       return `<tr class="${cls}"><td><strong>${e(k.ref)}</strong>${k.notes ? `<br><small>${e(k.notes)}</small>` : ''}</td><td>${statusPill(k, today)}</td>
         <td>${short(k.start_date)} → ${short(k.end_date)}<br><small>${k.hire_days} days</small></td>
         <td>${e(BOX_TYPES[k.box_type])}<br><small>${e(k.box_label)} @ ${e(k.location_name)}</small></td>
-        <td>${e(k.name)}<br><small>${e(k.email)} ${e(k.phone || '')}</small></td><td>${pounds(k.price_pence)}</td>${actions ? `<td>${act}</td>` : ''}</tr>`;
+        <td>${e(k.name)}<br><small>${e(k.email)} ${e(k.phone || '')}</small></td><td>${pounds(k.price_pence)}</td>${actions ? `<td>${act}</td>` : ''}</tr>
+        ${k.status === 'confirmed' ? `<tr class="${cls}"><td></td><td colspan="${actions ? 6 : 5}">${timeline(k)}</td></tr>` : ''}`;
     }).join('') + '</table>';
+}
+
+/** Next steps you can mark by hand (for a missed tap, or checking in self-storage returns). */
+function stepButtons(k, back) {
+  if (k.returned_at) return btn('/admin/booking/reopen', k.id, 'Undo check-in', back, 'Reopen this booking?');
+  const step = (event, label) => `<form method="post" action="/admin/booking/event" class="inline"><input type="hidden" name="id" value="${k.id}">
+    <input type="hidden" name="back" value="${back}"><input type="hidden" name="event" value="${event}"><button>${label}</button></form>`;
+  let out = '';
+  if (!k.collected_at) out += step('collected', 'Mark collected');
+  else if (!k.dropped_off_at) out += step('dropped_off', 'Mark dropped off');
+  out += step('checked_ok', 'Checked: OK');
+  out += `<form method="post" action="/admin/booking/event" class="inline"><input type="hidden" name="id" value="${k.id}"><input type="hidden" name="back" value="${back}">
+    <input type="hidden" name="event" value="checked_damaged"><input name="note" placeholder="What's damaged?" required><button>Checked: damaged</button></form>`;
+  return out;
+}
+
+/** Booked → collected → dropped off → checked, with who recorded each step. */
+function timeline(k) {
+  const fmt = (t) => new Date(t.replace(' ', 'T') + 'Z').toLocaleString('en-GB', { timeZone: 'Europe/London', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const items = [{ event: 'booked', at: k.created_at, source: k.notes?.startsWith('Added by hand') ? 'admin' : 'customer' }, ...(k.events || [])];
+  return '<small class="tline">' + items.map((x) =>
+    `<span${x.event === 'checked_damaged' || (x.note || '').startsWith('Wrong place') ? ' class="bad"' : ''}>${EVENT_NAMES[x.event] || e(x.event)} · ${fmt(x.at)} · ${sourceName(x.source)}${x.note ? ` · ${e(x.note)}` : ''}</span>`
+  ).join(' → ') + (k.returned_at ? '' : ` → <span class="todo">${k.dropped_off_at ? 'waiting for check' : k.collected_at ? 'waiting for drop-off' : 'waiting for collection'}</span>`) + '</small>';
+}
+
+/** Adds each booking's timeline events (k.events). */
+async function withEvents(env, rows) {
+  if (!rows.length) return rows;
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM booking_events WHERE booking_id IN (${rows.map(() => '?').join(',')}) ORDER BY at, id`
+  ).bind(...rows.map((k) => k.id)).all();
+  for (const k of rows) k.events = results.filter((x) => x.booking_id === k.id);
+  return rows;
 }
 
 // ---------- Dashboard ----------
@@ -284,7 +339,8 @@ async function dashboard(env, params) {
   const [out, back, late, month, upcoming] = await Promise.all([
     db.prepare(`${BOOKING_SQL} WHERE k.status = 'confirmed' AND k.start_date = ? ORDER BY k.ref`).bind(day).all(),
     db.prepare(`${BOOKING_SQL} WHERE k.status = 'confirmed' AND k.end_date = ? ORDER BY k.ref`).bind(day).all(),
-    db.prepare(`${BOOKING_SQL} WHERE k.status = 'confirmed' AND k.end_date < ? AND k.returned_at IS NULL ORDER BY k.end_date`).bind(today).all(),
+    db.prepare(`${BOOKING_SQL} WHERE k.status = 'confirmed' AND k.returned_at IS NULL
+                 AND ((k.end_date < ? AND k.dropped_off_at IS NULL) OR k.dropped_off_at IS NOT NULL) ORDER BY k.end_date`).bind(today).all(),
     db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(k.price_pence),0) AS pence,
                   COALESCE(SUM(CASE WHEN l.kind = 'shop' THEN k.price_pence ELSE 0 END),0) AS shop_pence
                   FROM bookings k JOIN locations l ON l.id = k.location_id
@@ -292,11 +348,13 @@ async function dashboard(env, params) {
     db.prepare(`SELECT COUNT(*) AS n FROM bookings WHERE status = 'confirmed' AND start_date > ?`).bind(today).first(),
   ]);
   const commission = Number(env.SHOP_COMMISSION ?? 0.25);
+  await withEvents(env, late.results);
+  const lateRows = late.results.filter((k) => !k.dropped_off_at);
+  const checkRows = late.results.filter((k) => k.dropped_off_at);
   const mini = (rows, what) => rows.length
     ? `<table>${rows.map((k) => `<tr><td><strong>${e(k.ref)}</strong><br><small>${e(k.name)} ${e(k.phone || '')}</small></td>
         <td>${e(BOX_TYPES[k.box_type])}<br><small>${e(k.box_label)} @ ${e(k.location_name)}</small></td>
-        <td>${what === 'out' ? btn('/admin/booking/collected', k.id, k.collected_at ? '✓ Collected' : 'Mark collected', 'dashboard')
-                             : btn('/admin/booking/returned', k.id, k.returned_at ? '✓ Returned' : 'Mark returned', 'dashboard')}</td></tr>`).join('')}</table>`
+        <td>${statusPill(k, todayUK())}<br>${stepButtons(k, 'dashboard')}</td></tr>`).join('')}</table>`
     : '<div class="empty">No results</div>';
   const dayLabel = day === today ? 'Today' : short(day);
   const nav = `<form class="filters" method="get" action="/admin"><input type="hidden" name="tab" value="dashboard">
@@ -309,14 +367,18 @@ async function dashboard(env, params) {
     <div class="card">Takings this month<b>${pounds(month.pence)}</b></div>
     <div class="card">Shop commission owed<b>${pounds(Math.round(month.shop_pence * commission))}</b></div>
     <div class="card">Upcoming bookings<b>${upcoming.n}</b></div>
-    <div class="card">Late returns<b style="${late.results.length ? 'color:#a1281b' : ''}">${late.results.length}</b></div>
+    <div class="card">To check in<b>${checkRows.length}</b></div>
+    <div class="card">Late returns<b style="${lateRows.length ? 'color:#a1281b' : ''}">${lateRows.length}</b></div>
   </div>
   ${nav}
   <div class="grid2">
     <div class="panel"><h2>Going out: ${dayLabel}</h2>${mini(out.results, 'out')}</div>
     <div class="panel"><h2>Coming back: ${dayLabel}</h2>${mini(back.results, 'back')}</div>
   </div>
-  ${late.results.length ? `<h2 style="color:#a1281b">Late: past return day and not marked returned</h2>${bookingTable(late.results, today, 'dashboard')}` : ''}
+  ${checkRows.length ? `<h2>To check in: dropped off, waiting for the shop or you to check the box</h2>
+    <small>The hire only closes (and the customer's card is safe) once the box is checked. Self-storage returns are yours to check.</small>
+    ${bookingTable(checkRows, today, 'dashboard')}` : ''}
+  ${lateRows.length ? `<h2 style="color:#a1281b">Late: past return day and not dropped off</h2>${bookingTable(lateRows, today, 'dashboard')}` : ''}
   <h2>Where are the boxes?</h2>
   <small>Based on bookings. "Needs moving" means the next customer collects from a different place than where the box is kept: move it, then use "Move" under Boxes &amp; places.</small>
   ${await whereTable(env, today)}`;
@@ -413,8 +475,9 @@ async function bookings(env, params) {
   const q = (params.get('q') || '').trim();
   const where = [], binds = [];
   const filters = {
-    upcoming: [`k.status = 'confirmed' AND k.end_date >= ?`, [today]],
-    late: [`k.status = 'confirmed' AND k.end_date < ? AND k.returned_at IS NULL`, [today]],
+    upcoming: [`k.status = 'confirmed' AND k.end_date >= ? AND k.returned_at IS NULL`, [today]],
+    late: [`k.status = 'confirmed' AND k.end_date < ? AND k.returned_at IS NULL AND k.dropped_off_at IS NULL`, [today]],
+    check: [`k.status = 'confirmed' AND k.dropped_off_at IS NOT NULL AND k.returned_at IS NULL`, []],
     past: [`k.status = 'confirmed' AND (k.end_date < ? OR k.returned_at IS NOT NULL)`, [today]],
     unpaid: [`k.status IN ('pending', 'expired')`, []],
     cancelled: [`k.status = 'cancelled'`, []],
@@ -428,12 +491,13 @@ async function bookings(env, params) {
   }
   const order = when === 'upcoming' ? 'k.start_date' : 'k.start_date DESC';
   const { results } = await db.prepare(`${BOOKING_SQL} WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 300`).bind(...binds).all();
+  await withEvents(env, results);
   const paid = results.filter((k) => k.status === 'confirmed');
   const back = `bookings&when=${when}`;
   const boxes = await db.prepare(
     `SELECT b.*, l.name AS location_name FROM boxes b JOIN locations l ON l.id = b.location_id WHERE b.active = 1 ORDER BY b.type, b.label`).all();
   const boxOptions = boxes.results.map((x) => `<option value="${x.id}">${e(x.label)} – ${e(BOX_TYPES[x.type])} @ ${e(x.location_name)}</option>`).join('');
-  const tabs = [['upcoming', 'Upcoming'], ['late', 'Late'], ['past', 'Past'], ['unpaid', 'Unpaid checkouts'], ['cancelled', 'Cancelled'], ['all', 'All']];
+  const tabs = [['upcoming', 'Upcoming'], ['check', 'To check'], ['late', 'Late'], ['past', 'Past'], ['unpaid', 'Unpaid checkouts'], ['cancelled', 'Cancelled'], ['all', 'All']];
   return `<h1>Bookings</h1>
   <form class="filters" method="get" action="/admin"><input type="hidden" name="tab" value="bookings">
     ${tabs.map(([id, n]) => `<a href="/admin?tab=bookings&when=${id}${q ? '&q=' + encodeURIComponent(q) : ''}"${id === when ? ' style="font-weight:700;color:#000"' : ''}>${n}</a>`).join(' · ')}
@@ -474,6 +538,12 @@ async function clients(env, params) {
 // ---------- Boxes, collection points, takings per place ----------
 async function inventory(env) {
   const db = env.DB, today = todayUK();
+  // Give every box and collection point a random NFC tag code, once
+  for (const t of ['boxes', 'locations']) {
+    const { results } = await db.prepare(`SELECT id FROM ${t} WHERE tag_code IS NULL`).all();
+    for (const r of results) await db.prepare(`UPDATE ${t} SET tag_code = ? WHERE id = ?`).bind(makeTagCode(), r.id).run();
+  }
+  const SITE = 'https://bikeboxhire.io';
   const [locations, boxes] = await Promise.all([
     db.prepare(`SELECT * FROM locations ORDER BY active DESC, city, name`).all(),
     db.prepare(`SELECT b.*, l.name AS location_name FROM boxes b JOIN locations l ON l.id = b.location_id ORDER BY b.active DESC, b.type, b.label`).all(),
@@ -494,23 +564,28 @@ async function inventory(env) {
 
   return `<h1>Boxes &amp; places</h1>
   <h2>Boxes</h2>
-  <table><tr><th>Box</th><th>Type</th><th>Kept at</th><th>Status</th><th></th></tr>
-  ${boxes.results.map((b) => `<tr><td>${e(b.label)}</td><td>${e(BOX_TYPES[b.type])}</td><td>${e(b.location_name)}
+  <table><tr><th>Box</th><th>Type</th><th>NFC tag link (write onto the box sticker)</th><th>Kept at</th><th>Status</th><th></th></tr>
+  ${boxes.results.map((b) => `<tr><td>${e(b.label)}</td><td>${e(BOX_TYPES[b.type])}</td><td><code>${SITE}/t/${e(b.tag_code)}</code></td><td>${e(b.location_name)}
     <form method="post" action="/admin/box/move" class="inline"><input type="hidden" name="id" value="${b.id}"><input type="hidden" name="back" value="inventory"><select name="location_id">${locOptions}</select><button>Move</button></form></td>
-    <td>${b.active ? 'Available' : 'Off (repair/retired)'}</td><td>${btn('/admin/box/toggle', b.id, b.active ? 'Switch off' : 'Switch on', 'inventory')}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No boxes yet. Add a collection point first, then your boxes.</td></tr>'}
+    <td>${b.active ? 'Available' : 'Off (repair/retired)'}</td><td>${btn('/admin/box/toggle', b.id, b.active ? 'Switch off' : 'Switch on', 'inventory')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No boxes yet. Add a collection point first, then your boxes.</td></tr>'}
   </table>
   <form method="post" action="/admin/box" class="add"><input type="hidden" name="back" value="inventory"><input name="label" placeholder="Label, e.g. Box 1 (GPS #1)" required>
    <select name="type">${typeOptions}</select><select name="location_id" required>${locOptions}</select><button class="dark">Add box</button></form>
 
   <h2>Collection points</h2>
   <small>Customers choose from these on the booking page, grouped into bike shops and self-storage lockers. Each needs at least one box kept there to show free days.</small>
-  <table><tr><th>Name</th><th>City</th><th>Type</th><th>Address</th><th>Open for collection and return</th><th>Boxes kept here</th><th></th></tr>
+  <table><tr><th>Name</th><th>City</th><th>Type</th><th>Address</th><th>Open for collection and return</th><th>Boxes kept here</th><th>NFC counter tag and staff PIN</th><th></th></tr>
   ${locations.results.map((l) => `<tr${l.active ? '' : ' class="past"'}><td>${e(l.name)}</td><td>${e(l.city)}</td><td>${kindName[l.kind] || e(l.kind)}</td><td>${e(l.address || '')}</td>
     <td><form method="post" action="/admin/location/days" class="inline"><input type="hidden" name="id" value="${l.id}"><input type="hidden" name="back" value="inventory">
       ${dayBoxes('open_day', openDays(l))} <button>Save days</button></form></td>
     <td>${boxes.results.filter((b) => b.location_id === l.id && b.active).length}</td>
-    <td>${btn('/admin/location/toggle', l.id, l.active ? 'Hide from booking' : 'Show on booking', 'inventory')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">None yet.</td></tr>'}
+    <td><code>${SITE}/p/${e(l.tag_code)}</code><br>
+      ${l.kind === 'locker' ? '<small>No staff: you check these returns in Bookings.</small>' : `<small>PIN ${l.pin_hash ? 'set' : '<strong style="color:#a1281b">not set</strong>'}</small>
+      <form method="post" action="/admin/location/pin" class="inline"><input type="hidden" name="id" value="${l.id}"><input type="hidden" name="back" value="inventory">
+      <input name="pin" inputmode="numeric" placeholder="New 6-digit PIN" size="12" required><button>${l.pin_hash ? 'Change' : 'Set'} PIN</button></form>`}</td>
+    <td>${btn('/admin/location/toggle', l.id, l.active ? 'Hide from booking' : 'Show on booking', 'inventory')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">None yet.</td></tr>'}
   </table>
+  <small>NFC: write each link onto an NTAG215 sticker with the free NXP TagWriter app (choose "Link"), then lock it. Box stickers go on the box; the counter sticker goes by the till (or inside the locker).</small><br>
   <small>Ask each partner shop which days they open before you list them. Self-storage lockers default to ${dayList(DEFAULT_OPEN_DAYS.locker)}, the days you can collect boxes yourself.</small>
   <form method="post" action="/admin/location" class="add"><input type="hidden" name="back" value="inventory"><input name="name" placeholder="Name, e.g. Leith Cycle Co." required>
    <input name="city" placeholder="City" required><select name="kind"><option value="shop">Bike shop</option><option value="locker">Self-storage locker</option></select>

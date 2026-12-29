@@ -56,3 +56,25 @@ Then open http://localhost:8787. Emails are simulated locally, not sent.
 No deposit is taken at booking. Stripe saves the customer's card, and you can
 charge it for damage or a late return from /admin ("Charge card").
 Refunds and cancellations of the hire fee are done in the Stripe dashboard.
+
+## Collection days
+
+Each collection point has its own open days, set in /admin → Boxes & places.
+Self-storage lockers start as Monday, Thursday and Friday (the days Hugo can
+move boxes); bike shops use the days they open. A 7-day hire comes back on
+the same weekday, a 10-day hire ten days later. If that lands on a closed or
+blocked day, the return moves to the next open day at no extra charge.
+
+## NFC tags
+
+Every box and every collection point has a tag link, shown in /admin →
+Boxes & places. Write each one onto an NTAG215 sticker with NXP TagWriter.
+
+- Customer taps the box tag, types their booking ref or email: "collected"
+  (or "dropped off" on the way back). Then taps the counter tag to confirm
+  the place.
+- Shop staff tap the box tag, enter the shop PIN once, and press
+  "Returned: OK" or "Returned: damaged". Self-storage returns are checked by
+  Hugo in /admin → Bookings.
+- A customer tap never closes a hire: only a staff or admin check does.
+  Every step can be marked by hand in /admin if a tap is missed.

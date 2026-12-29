@@ -12,6 +12,7 @@
  *  5. Everything else: serve the page from the /public folder.
  */
 import { handleEnquiry } from './enquiry.js';
+import { handleTag } from './nfc.js';
 import { bookingOptions, calendar, checkout, bookingStatus, stripeWebhook, json } from './booking.js';
 import { handleAdmin } from './admin.js';
 
@@ -52,6 +53,7 @@ export default {
         case 'POST /api/stripe-webhook': return await stripeWebhook(request, env);
       }
       if (url.pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+      if (/^\/(t|p)\/[a-z0-9]+(\/(staff|check))?$/.test(url.pathname)) return await handleTag(request, env);
       if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return await handleAdmin(request, env);
     } catch (err) {
       console.error('Unhandled error', route, err.stack || err);

@@ -70,6 +70,23 @@ const SCHEMA = [
 
   // Settings Hugo can change in /admin, e.g. my_days = '1,4,5' (days he can move boxes)
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+
+  // Timeline of each booking: NFC taps, shop check-ins and Hugo's manual marks.
+  // event: collected | collected_at_place | dropped_off | dropped_off_at_place | checked_ok | checked_damaged
+  // source: customer | shop | admin
+  `CREATE TABLE IF NOT EXISTS booking_events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     booking_id INTEGER NOT NULL REFERENCES bookings(id),
+     at TEXT NOT NULL DEFAULT (datetime('now')),
+     event TEXT NOT NULL,
+     source TEXT NOT NULL,
+     location_id INTEGER,
+     note TEXT)`,
+  `CREATE INDEX IF NOT EXISTS booking_events_booking ON booking_events (booking_id)`,
+
+  // Wrong shop PINs, to lock out guessing (10 tries an hour per place)
+  `CREATE TABLE IF NOT EXISTS pin_attempts (
+     location_id INTEGER NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`,
 ];
 
 // Columns added after the first version. Adding a column that already
@@ -79,6 +96,12 @@ const ADDED_COLUMNS = [
   `ALTER TABLE bookings ADD COLUMN returned_at TEXT`,
   // Days a collection point is open, e.g. '1,4,5' = Mon, Thu, Fri. Empty = default for its kind.
   `ALTER TABLE locations ADD COLUMN open_days TEXT`,
+  // NFC: each box and each collection point gets a random code for its tag link
+  `ALTER TABLE boxes ADD COLUMN tag_code TEXT`,
+  `ALTER TABLE locations ADD COLUMN tag_code TEXT`,
+  `ALTER TABLE locations ADD COLUMN pin_hash TEXT`,           // shop staff PIN, hashed
+  `ALTER TABLE bookings ADD COLUMN dropped_off_at TEXT`,      // customer says it's back (tap)
+  `ALTER TABLE bookings ADD COLUMN return_condition TEXT`,    // 'ok' or 'damaged' once checked
 ];
 
 let ready = false;
