@@ -19,7 +19,9 @@ import { ensureSchema } from './db.js';
 import { recordEvent, EVENT_NAMES, sourceName, makeTagCode, setPin } from './nfc.js';
 import { stripe } from './stripe.js';
 import { escapeHtml as e } from './email.js';
-import { sendCustomerEmail, makePickupCode } from './booking.js';
+import { sendCustomerEmail, openHours, DEFAULT_HOURS } from './booking.js';
+import { makePickupCode } from './tokens.js';
+import { VIDEO_SETTING, parseVideos } from './myhire.js';
 import { BOX_TYPES, HIRES, BUSY, WEEKDAYS, DEFAULT_OPEN_DAYS, addDays, pounds, todayUK, getRules, returnDate, dayList, openDays, blockedPeriods } from './booking.js';
 
 const TABS = [
@@ -45,7 +47,7 @@ export async function handleAdmin(request, env) {
     const form = await request.formData();
     let message;
     try {
-      message = await handleAction(url.pathname, form, env);
+      message = await handleAction(url.pathname, form, env, url.origin);
     } catch (err) {
       message = 'Error: ' + err.message;
     }
@@ -69,7 +71,7 @@ function authorised(request, env) {
 
 const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
-async function handleAction(path, f, env) {
+async function handleAction(path, f, env, origin) {
   const db = env.DB;
   const get = (k) => String(f.get(k) || '').trim();
 
@@ -85,8 +87,14 @@ async function handleAction(path, f, env) {
   if (path === '/admin/location/days') {
     const days = f.getAll('open_day').map(Number).filter((n) => n >= 0 && n <= 6);
     if (!days.length) throw new Error('Tick at least one open day (or hide the collection point instead)');
-    await db.prepare(`UPDATE locations SET open_days = ? WHERE id = ?`).bind(days.join(','), Number(get('id'))).run();
-    return `Open days saved: ${dayList(days)}. Existing bookings keep their dates.`;
+    const hours = {};
+    for (const d of days) {
+      const from = get('from_' + d), to = get('to_' + d);
+      if (!/^\d\d:\d\d$/.test(from) || !/^\d\d:\d\d$/.test(to) || from >= to) throw new Error(`Check the hours for ${WEEKDAYS[d]}`);
+      hours[d] = `${from}-${to}`;
+    }
+    await db.prepare(`UPDATE locations SET open_days = ?, open_hours = ? WHERE id = ?`).bind(days.join(','), JSON.stringify(hours), Number(get('id'))).run();
+    return `Open days and hours saved: ${dayList(days)}. Existing bookings keep their dates.`;
   }
 
   if (path === '/admin/location/toggle') {
@@ -133,15 +141,15 @@ async function handleAction(path, f, env) {
       `INSERT INTO bookings (ref, status, box_id, location_id, box_type, start_date, end_date, hire_days, price_pence, name, email, phone, notes, pickup_code)
        VALUES (?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(ref, box.id, box.location_id, box.type, start, end, days, paid,
-           get('name'), get('email'), get('phone'), ['Added by hand', get('notes')].filter(Boolean).join(': '), makePickupCode()).run();
+           get('name'), get('email'), get('phone'), ['Added by hand', get('notes')].filter(Boolean).join(': '), await makePickupCode(db)).run();
     return `Added booking ${ref}: collect ${start}, return ${end}. Pick-up code shown in Bookings; press "Resend confirmation" to email it.`;
   }
 
   if (path === '/admin/booking/resend') {
     const k = await db.prepare(`SELECT * FROM bookings WHERE id = ? AND status = 'confirmed'`).bind(Number(get('id'))).first();
     if (!k) throw new Error('Booking not found');
-    if (!k.pickup_code) await db.prepare(`UPDATE bookings SET pickup_code = ? WHERE id = ?`).bind(makePickupCode(), k.id).run();
-    await sendCustomerEmail(env, k.id);
+    if (!k.pickup_code) await db.prepare(`UPDATE bookings SET pickup_code = ? WHERE id = ?`).bind(await makePickupCode(db), k.id).run();
+    await sendCustomerEmail(env, k.id, origin);
     return `${k.ref}: confirmation with pick-up code sent to ${k.email}`;
   }
 
@@ -216,6 +224,14 @@ async function handleAction(path, f, env) {
     return 'Blocked dates removed';
   }
 
+  if (path === '/admin/videos') {
+    const text = get('videos');
+    const bad = text.split('\n').filter((l) => l.trim() && !parseVideos(l).length);
+    if (bad.length) throw new Error(`Each line needs a title, a | and a https:// link. Check: ${bad[0]}`);
+    await db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(VIDEO_SETTING, text).run();
+    return `Saved ${parseVideos(text).length} video link(s). They show on every customer's hire page.`;
+  }
+
   if (path === '/admin/settings') {
     const days = f.getAll('my_day').map(Number).filter((n) => n >= 0 && n <= 6);
     if (!days.length) throw new Error('Pick at least one day');
@@ -259,7 +275,7 @@ async function renderPage(env, params) {
  .tl th.box{min-width:150px;text-align:left;padding:4px 8px;font-size:13px;position:sticky;left:0;background:#fff;z-index:1}
  .tl .wk{background:#faf8f6} .tl .today{outline:2px solid #000;outline-offset:-2px} .tl .bk{background:#2b2b23;color:#fff} .tl .clean{background:#c9c4bf}
  .tl .blk{background:repeating-linear-gradient(45deg,#f3b9ae,#f3b9ae 4px,#fff 4px,#fff 8px)} .tl .pend{background:#f2ee9e}
- .tline span{white-space:nowrap} .tline .bad{color:#a1281b;font-weight:600} .tline .todo{color:#a1281b}
+ .tline span{white-space:nowrap} .tline .bad{color:#a1281b;font-weight:600} .tline .todo{color:#a1281b} .hours{white-space:nowrap;font-size:13px} .hours input[type=time]{padding:2px;font-size:13px} .hours label{display:inline-block;width:52px}
  code{background:#f3f1ee;padding:2px 5px;font-size:12px;user-select:all}
  .legend{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0;font-size:13px} .legend i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:5px}
 </style></head><body>
@@ -587,7 +603,7 @@ async function inventory(env) {
   <table><tr><th>Name</th><th>City</th><th>Type</th><th>Address</th><th>Open for collection and return</th><th>Boxes kept here</th><th>NFC counter tag and staff PIN</th><th></th></tr>
   ${locations.results.map((l) => `<tr${l.active ? '' : ' class="past"'}><td>${e(l.name)}</td><td>${e(l.city)}</td><td>${kindName[l.kind] || e(l.kind)}</td><td>${e(l.address || '')}</td>
     <td><form method="post" action="/admin/location/days" class="inline"><input type="hidden" name="id" value="${l.id}"><input type="hidden" name="back" value="inventory">
-      ${dayBoxes('open_day', openDays(l))} <button>Save days</button></form></td>
+      ${hoursForm(l)} <button>Save days and hours</button></form></td>
     <td>${boxes.results.filter((b) => b.location_id === l.id && b.active).length}</td>
     <td><code>${SITE}/p/${e(l.tag_code)}</code><br>
       ${l.kind === 'locker' ? '<small>No staff: you check these returns in Bookings.</small>' : `<small>PIN ${l.pin_hash ? 'set' : '<strong style="color:#a1281b">not set</strong>'}</small>
@@ -634,12 +650,28 @@ async function blocked(env) {
 }
 
 // ---------- Settings ----------
+// One row per weekday: tick if open, with opening and closing times
+function hoursForm(l) {
+  const hours = openHours(l);
+  const fallback = (DEFAULT_HOURS[l.kind] || DEFAULT_HOURS.shop).split('-');
+  return '<div class="hours">' + [1, 2, 3, 4, 5, 6, 0].map((d) => {
+    const [from, to] = (hours[d] || '').split('-');
+    return `<label><input type="checkbox" name="open_day" value="${d}"${hours[d] ? ' checked' : ''}> ${WEEKDAYS[d].slice(0, 3)}</label>
+      <input type="time" name="from_${d}" value="${from || fallback[0]}"> to <input type="time" name="to_${d}" value="${to || fallback[1]}"><br>`;
+  }).join('') + '</div>';
+}
+
 const dayBoxes = (name, chosen) => [1, 2, 3, 4, 5, 6, 0].map((d) =>
   `<label><input type="checkbox" name="${name}" value="${d}"${chosen.includes(d) ? ' checked' : ''}> ${WEEKDAYS[d].slice(0, 3)}</label>`).join(' ');
 
 async function settings(env) {
   const r = await getRules(env);
+  const videos = (await env.DB.prepare(`SELECT value FROM settings WHERE key = ?`).bind(VIDEO_SETTING).first())?.value || '';
   return `<h1>Settings</h1>
+  <h2>How-to videos on the customer's hire page</h2>
+  <p class="muted">One per line: a title, a | and a link (YouTube, Vimeo or any https:// link). Leave empty to show "videos coming soon".</p>
+  <form method="post" action="/admin/videos"><input type="hidden" name="back" value="settings">
+    <textarea name="videos" rows="4" cols="80" placeholder="How to pack a road bike | https://youtu.be/...">${e(videos)}</textarea><br><button class="dark">Save videos</button></form>
   <h2>Days you can move boxes yourself</h2>
   <p class="muted">Used for "needs moving" suggestions on the Dashboard, so you're never asked to move a box on a day you can't do.
    Collection and return days are set for each collection point under <a href="/admin?tab=inventory">Boxes &amp; places</a>.</p>

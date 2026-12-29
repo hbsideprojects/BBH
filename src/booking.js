@@ -14,6 +14,7 @@
 import { ensureSchema } from './db.js';
 import { stripe, verifyWebhook } from './stripe.js';
 import { sendEmail, escapeHtml } from './email.js';
+import { makePickupCode, hireLink } from './tokens.js';
 
 export const HIRES = { 7: 9900, 10: 13500 };               // days -> price in pence
 export const BOX_TYPES = { 'road-gravel': 'Road & Gravel', 'tt-aero': 'TT & Triathlon' };
@@ -25,6 +26,8 @@ export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday',
 // Self-storage lockers: Hugo moves those boxes himself and can't do
 // Tuesdays or Wednesdays. Bike shops: set each shop's real days in /admin.
 export const DEFAULT_OPEN_DAYS = { locker: [1, 4, 5], shop: [1, 2, 3, 4, 5, 6] };
+// Placeholder hours until each place's real hours are set in /admin
+export const DEFAULT_HOURS = { locker: '08:00-20:00', shop: '10:00-17:00' };
 
 export async function getRules(env) {
   let mine = null;
@@ -55,7 +58,25 @@ export function dayList(days) {
   return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0] || 'no days';
 }
 
-const weekday = (ymd) => new Date(ymd + 'T00:00:00Z').getUTCDay();
+/** Opening hours for each open day: { 1: '10:00-17:00', ... } */
+export function openHours(loc) {
+  let saved = {};
+  try { saved = JSON.parse(loc?.open_hours || '{}') || {}; } catch { /* ignore */ }
+  const fallback = DEFAULT_HOURS[loc?.kind] || DEFAULT_HOURS.shop;
+  return Object.fromEntries(openDays(loc).map((d) => [d, /^\d\d:\d\d-\d\d:\d\d$/.test(saved[d] || '') ? saved[d] : fallback]));
+}
+/** '17:30' -> '5.30pm' */
+export function prettyTime(t) {
+  const [h, m] = t.split(':').map(Number);
+  return `${h % 12 || 12}${m ? '.' + String(m).padStart(2, '0') : ''}${h < 12 ? 'am' : 'pm'}`;
+}
+/** '10am to 5pm' on that date, or null if closed */
+export function hoursOn(loc, ymd) {
+  const h = openHours(loc)[weekday(ymd)];
+  return h ? h.split('-').map(prettyTime).join(' to ') : null;
+}
+
+export const weekday = (ymd) => new Date(ymd + 'T00:00:00Z').getUTCDay();
 
 /**
  * Return day for a hire. A 7-day hire collected on Monday the 11th is due
@@ -286,14 +307,16 @@ export async function bookingStatus(request, env) {
   await ensureSchema(env.DB);
   const q = new URL(request.url).searchParams;
   const row = await env.DB.prepare(
-    `SELECT k.ref, k.status, k.box_type, k.start_date, k.end_date, k.hire_days, k.price_pence, k.pickup_code,
+    `SELECT k.id, k.ref, k.status, k.box_type, k.start_date, k.end_date, k.hire_days, k.price_pence, k.pickup_code,
             l.name AS location_name, l.city, l.address
        FROM bookings k JOIN locations l ON l.id = k.location_id
       WHERE k.ref = ? AND k.stripe_session_id = ?`
   ).bind(q.get('ref') || '', q.get('session_id') || '').first();
   if (!row) return json({ error: 'Booking not found' }, 404);
   if (row.status !== 'confirmed') row.pickup_code = null;
-  return json({ ...row, box_name: BOX_TYPES[row.box_type] });
+  const hire_link = row.status === 'confirmed' ? await hireLink(env, row, new URL(request.url).origin) : null;
+  delete row.id;
+  return json({ ...row, hire_link, box_name: BOX_TYPES[row.box_type] });
 }
 
 export async function stripeWebhook(request, env) {
@@ -314,9 +337,9 @@ export async function stripeWebhook(request, env) {
       `UPDATE bookings SET status = 'confirmed', stripe_customer_id = ?, stripe_payment_intent_id = ?,
               stripe_payment_method_id = ?, pickup_code = COALESCE(pickup_code, ?)
         WHERE id = ? AND status != 'confirmed' RETURNING id`
-    ).bind(session.customer || null, session.payment_intent || null, paymentMethod, makePickupCode(), bookingId).first();
+    ).bind(session.customer || null, session.payment_intent || null, paymentMethod, await makePickupCode(env.DB), bookingId).first();
     // Only email once, even if Stripe sends the same event twice.
-    if (updated) await sendBookingEmails(env, bookingId);
+    if (updated) await sendBookingEmails(env, bookingId, new URL(request.url).origin);
   }
 
   if (event.type === 'checkout.session.expired' && bookingId) {
@@ -326,8 +349,8 @@ export async function stripeWebhook(request, env) {
   return json({ received: true });
 }
 
-async function sendBookingEmails(env, bookingId) {
-  const k = await sendCustomerEmail(env, bookingId);
+async function sendBookingEmails(env, bookingId, origin) {
+  const k = await sendCustomerEmail(env, bookingId, origin);
   if (!k) return;
   await sendEmail(env, {
     to: env.NOTIFY_TO,
@@ -339,20 +362,24 @@ async function sendBookingEmails(env, bookingId) {
 
 // The customer's confirmation, with their pick-up code. Also used by
 // "Resend confirmation" in /admin.
-export async function sendCustomerEmail(env, bookingId) {
+export async function sendCustomerEmail(env, bookingId, origin = 'https://bikeboxhire.io') {
   const k = await env.DB.prepare(
-    `SELECT k.*, l.name AS location_name, l.city, l.address, b.label AS box_label
+    `SELECT k.*, l.name AS location_name, l.city, l.address, l.kind AS location_kind, l.open_days, l.open_hours, b.label AS box_label
        FROM bookings k JOIN locations l ON l.id = k.location_id JOIN boxes b ON b.id = k.box_id
       WHERE k.id = ?`
   ).bind(bookingId).first();
   if (!k) return;
   const where = [k.location_name, k.address, k.city].filter(Boolean).join(', ');
+  const loc = { kind: k.location_kind, open_days: k.open_days, open_hours: k.open_hours };
+  const at = (d) => prettyDate(d) + (hoursOn(loc, d) ? `, ${hoursOn(loc, d)}` : '');
+  const myHire = await hireLink(env, k, origin);
+  const tag = k.location_kind === 'locker' ? 'the tag inside the locker' : 'the tag on the shop counter';
   const lines = [
     `Pick-up code: ${k.pickup_code}`,
     `Booking reference: ${k.ref}`,
     `Box: ${BOX_TYPES[k.box_type]}`,
-    `Collect: ${prettyDate(k.start_date)}`,
-    `Return by: ${prettyDate(k.end_date)}`,
+    `Collect: ${at(k.start_date)}`,
+    `Return by: ${at(k.end_date)}`,
     `Collection point: ${where}`,
     `Paid: ${pounds(k.price_pence)}`,
   ];
@@ -361,7 +388,9 @@ export async function sendCustomerEmail(env, bookingId) {
     to: k.email,
     subject: `Your bike box is booked (${k.ref})`,
     text: [`Hi ${k.name},`, '', 'Thanks for booking with BikeBoxHire.io. Here are your details:', '', ...lines, '',
-      `How to collect: tap your phone on the BikeBoxHire.io tag on the box and type your pick-up code, ${k.pickup_code}. Use the same code when you drop it off. Keep it to yourself: it's what proves the box is yours.`,
+      `Your hire page (dates, address, map and a race packing checklist): ${myHire}`, '',
+      `Collecting: tap your phone on the BikeBoxHire.io tag on the box and type your pick-up code, ${k.pickup_code}.`,
+      `Dropping off: tap ${tag} and type the same code. Keep it to yourself: it's what proves the box is yours.`,
       'We\'ll send your GPS tracking link shortly after collection.',
       'Damage deposit: no money was taken. Your card is saved securely with Stripe and is only charged (up to £200) if the box is damaged or returned late, as set out in our Terms: https://bikeboxhire.io/terms/',
       'Need more time? Message us before your return date to extend for £15 per day.', '',
@@ -369,7 +398,9 @@ export async function sendCustomerEmail(env, bookingId) {
     html: `<p>Hi ${escapeHtml(k.name)},</p><p>Thanks for booking with BikeBoxHire.io. Here are your details:</p>
       <p>${lines.map(escapeHtml).join('<br>')}</p>
       <p style="font-size:15px">Your pick-up code</p><p style="font-size:32px;font-weight:bold;letter-spacing:6px;margin:0 0 12px">${escapeHtml(k.pickup_code)}</p>
-      <p><strong>How to collect:</strong> tap your phone on the BikeBoxHire.io tag on the box and type this code. Use the same code when you drop it off. Keep it to yourself: it's what proves the box is yours.</p>
+      <p><a href="${escapeHtml(myHire)}" style="display:inline-block;background:#000;color:#fff;padding:12px 20px;text-decoration:none;font-weight:bold">Open your hire page</a><br><small>Dates, address and map, packing steps and a race checklist.</small></p>
+      <p><strong>Collecting:</strong> tap your phone on the BikeBoxHire.io tag on the box and type this code.<br>
+      <strong>Dropping off:</strong> tap ${escapeHtml(tag)} and type the same code. Keep it to yourself: it's what proves the box is yours.</p>
       <p>We'll send your GPS tracking link shortly after collection.</p>
       <p><strong>Damage deposit:</strong> no money was taken. Your card is saved securely with Stripe and is only charged (up to £200) if the box is damaged or returned late, as set out in our <a href="https://bikeboxhire.io/terms/">Terms</a>.</p>
       <p>Need more time? Message us before your return date to extend for £15 per day.</p>
@@ -379,11 +410,6 @@ export async function sendCustomerEmail(env, bookingId) {
   return { ...k, lines };
 }
 
-// Pick-up codes: 6 digits, easy to type on a phone keypad
-export function makePickupCode() {
-  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000;
-  return String(n).padStart(6, '0');
-}
 
 // Booking references like BBH-7K3P9Q (no 0/O/1/I to avoid confusion)
 function makeRef() {

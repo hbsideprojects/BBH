@@ -13,6 +13,7 @@
  */
 import { handleEnquiry } from './enquiry.js';
 import { handleTag } from './nfc.js';
+import { handleMyHire } from './myhire.js';
 import { bookingOptions, calendar, checkout, bookingStatus, stripeWebhook, json } from './booking.js';
 import { handleAdmin } from './admin.js';
 
@@ -53,6 +54,7 @@ export default {
         case 'POST /api/stripe-webhook': return await stripeWebhook(request, env);
       }
       if (url.pathname.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+      if (url.pathname === '/my' || url.pathname === '/my/') return await handleMyHire(request, env);
       if (/^\/(t|p)\/[a-z0-9]+(\/(staff|check))?$/.test(url.pathname)) return await handleTag(request, env);
       if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) return await handleAdmin(request, env);
     } catch (err) {

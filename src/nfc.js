@@ -6,9 +6,14 @@
  * that opens bikeboxhire.io/p/<place code>. The codes are random, so the
  * links can't be guessed. Write them onto the stickers from /admin.
  *
- * Collecting:   customer taps the box, types their 6-digit pick-up code (from the confirmation email)
- *               -> "collected". Then taps the counter tag -> "collected at <place>".
- * Dropping off: the same two taps -> "dropped off" and "dropped off at <place>".
+ * Collecting:   customer taps the box tag and types their 6-digit pick-up
+ *               code -> "collected", and their "My hire" page opens.
+ * Dropping off: customer taps the tag at the shop counter (or inside the
+ *               locker) and types the same code -> "dropped off". The box
+ *               isn't tapped. One counter tag serves every customer, so
+ *               the code finds the booking (codes are unique among open
+ *               bookings). A phone that already has the hire open just
+ *               presses "Confirm drop-off".
  * Checking:     shop staff tap the box, enter the shop PIN once (the phone
  *               remembers it) and press "Returned OK" or "Returned damaged".
  *               Self-storage has no staff, so Hugo checks it in /admin.
@@ -21,13 +26,15 @@
 import { ensureSchema } from './db.js';
 import { sendEmail, escapeHtml as e } from './email.js';
 import { BOX_TYPES, todayUK, addDays, prettyDate } from './booking.js';
+import { makeToken, readToken, cookie, setCookie, cleanCode, tooManyGuesses, noteWrongGuess } from './tokens.js';
+import { appPage, codeForm, helpLine, tooManyText, bookingByCode, rememberedBooking, hireCookie, redirect } from './myhire.js';
 
 export const EVENT_NAMES = {
   booked: 'Booked',
   collected: 'Collected',
   collected_at_place: 'Collection confirmed at the counter tag',
   dropped_off: 'Dropped off',
-  dropped_off_at_place: 'Drop-off confirmed at the counter tag',
+  dropped_off_at_place: 'Drop-off confirmed at the counter tag',  // older two-tap flow
   checked_ok: 'Checked in: OK',
   checked_damaged: 'Checked in: damaged',
 };
@@ -72,33 +79,6 @@ async function checkInEmails(env, bookingId, event, note) {
   }
 }
 
-// ---------- Signed cookies (so the second tap knows about the first) ----------
-async function sign(env, text) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('bbh-nfc:' + (env.ADMIN_PASSWORD || 'unset')),
-    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text));
-  return btoa(String.fromCharCode(...new Uint8Array(sig))).replace(/[+/=]/g, (c) => ({ '+': '-', '/': '_', '=': '' }[c]));
-}
-async function makeToken(env, parts, seconds) {
-  const body = [...parts, Math.floor(Date.now() / 1000) + seconds].join('.');
-  return body + '.' + await sign(env, body);
-}
-async function readToken(env, token) {
-  if (!token) return null;
-  const i = token.lastIndexOf('.');
-  const body = token.slice(0, i), sig = token.slice(i + 1);
-  if (!body || sig !== await sign(env, body)) return null;
-  const parts = body.split('.');
-  if (Number(parts.at(-1)) < Date.now() / 1000) return null;
-  return parts.slice(0, -1);
-}
-function cookie(request, name) {
-  const m = (request.headers.get('cookie') || '').match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
-  return m ? decodeURIComponent(m[1]) : null;
-}
-const setCookie = (name, value, seconds) =>
-  `${name}=${encodeURIComponent(value)}; Max-Age=${seconds}; Path=/; HttpOnly; Secure; SameSite=Lax`;
-
 async function hashPin(locationId, pin) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`bbh-pin:${locationId}:${pin}`));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -142,72 +122,76 @@ export async function handleTag(request, env) {
   if (action === 'check' && request.method === 'POST') return staffAction(request, env, box, booking, url);
 
   if (request.method === 'POST') {
-    const form = await request.formData();
-    const key = String(form.get('code') || '').replace(/\D/g, '');
-    // Stop anyone guessing codes: 10 wrong tries an hour per box
-    const recent = await env.DB.prepare(`SELECT COUNT(*) AS n FROM code_attempts WHERE box_id = ? AND at > datetime('now', '-1 hour')`).bind(box.id).first();
-    if (recent.n >= 10) {
-      return page('Too many tries', `<p>Too many wrong codes for this box. Please try again in an hour, or ask the shop staff to check it out for you.</p>${helpLine}`, 429);
-    }
+    if (await tooManyGuesses(env, request)) return page('Too many tries', tooManyText, 429);
+    const key = cleanCode((await request.formData()).get('code'));
     // The code only works for the booking this box is on right now
-    const matches = booking && booking.pickup_code && key === booking.pickup_code;
-    if (!matches) {
-      await env.DB.prepare(`INSERT INTO code_attempts (box_id) VALUES (?)`).bind(box.id).run();
-      return page('Code not recognised', `<p>That code doesn't match a booking for this box today.</p>
-        <p>Check the 6-digit pick-up code in your confirmation email and try again.</p>${customerForm(code)}${lostLine}${helpLine}`, 404);
+    if (!booking || !booking.pickup_code || key !== booking.pickup_code) {
+      await noteWrongGuess(env, request);
+      return page('Code not recognised', `<p>That code doesn't match a collection for this box today.</p>
+        <p>Check the 6-digit pick-up code in your confirmation email and try again.</p>${codeForm('/t/' + code)}${lostLine}${helpLine}`, 404);
     }
-    const event = booking.collected_at ? 'dropped_off' : 'collected';
-    // A second tap soon after collecting is someone re-checking, not a drop-off
-    if (event === 'dropped_off' && Date.now() - new Date(booking.collected_at.replace(' ', 'T') + 'Z') < 12 * 3600 * 1000) {
-      return page('Already collected', `<p>This box is already collected. Return it by <strong>${e(prettyDate(booking.end_date))}</strong> to ${e(booking.location_name)}, then tap again.</p>`);
-    }
-    if (event === 'dropped_off' && booking.dropped_off_at) {
-      return page('Already dropped off', `<p>We already have this box as dropped off. ${booking.location_kind === 'locker' ? 'We\'ll' : 'The shop will'} check it and email you.</p>`);
-    }
-    await recordEvent(env, booking.id, event, 'customer', { locationId: booking.location_id });
-    const token = await makeToken(env, [booking.id, event], 30 * 60);
-    const where = e(booking.location_name);
-    const body = event === 'collected'
-      ? `<p class="big">✓ Collected</p><p>Enjoy the trip! Return it by <strong>${e(prettyDate(booking.end_date))}</strong> to ${where}.</p>
-         <p><strong>Last step:</strong> tap the BikeBoxHire.io tag ${booking.location_kind === 'locker' ? 'inside the locker' : 'on the counter'} at ${where}.</p>`
-      : `<p class="big">✓ Dropped off</p><p><strong>Last step:</strong> tap the BikeBoxHire.io tag ${booking.location_kind === 'locker' ? 'inside the locker' : 'on the counter'} at ${where}.</p>
-         <p>${booking.location_kind === 'locker' ? 'We\'ll' : 'The shop will'} check the box and email you. Your saved card isn't charged unless there's damage.</p>`;
-    return page(event === 'collected' ? 'Collected' : 'Dropped off', body, 200, setCookie('bbh_tap', token, 30 * 60));
+    if (!booking.collected_at) await recordEvent(env, booking.id, 'collected', 'customer', { locationId: booking.location_id });
+    return redirect('/my/?done=collected', [await hireCookie(env, booking)]);
   }
 
   // First visit after a tap
-  const intro = booking && !booking.collected_at
-    ? '<p>Collecting your box? Enter the pick-up code from your confirmation email.</p>'
-    : booking ? '<p>Dropping off? Enter the same pick-up code you used to collect.</p>'
-    : '<p>Enter the pick-up code from your confirmation email.</p>';
-  return page(`${BOX_TYPES[box.type]} bike box`, intro + customerForm(code) + lostLine +
-    `<p class="small"><a href="/t/${code}/staff">Shop staff: check this box in or out</a></p>${helpLine}`);
+  const staffLink = `<p class="small"><a href="/t/${code}/staff">Shop staff: check this box in or out</a></p>`;
+  if (booking && booking.collected_at) {
+    return page('Dropping off?', `<p class="lead">Tap your phone on ${booking.location_kind === 'locker' ? 'the tag inside the locker' : 'the BikeBoxHire.io tag on the shop counter'} instead, and type your pick-up code.</p>
+      <p><a class="btn" href="/my/">Open my hire</a></p>${staffLink}${helpLine}`, 200, null, request);
+  }
+  if (!booking) {
+    return page(`${BOX_TYPES[box.type]} box`, `<p>There's no collection due for this box today. Your booking may be for another box or day.</p>
+      <p><a class="btn" href="/my/">Open my hire</a></p>${staffLink}${helpLine}`, 200, null, request);
+  }
+  return page('Collect your box', `<p class="lead">Enter the pick-up code from your confirmation email.</p>${codeForm('/t/' + code)}${lostLine}${staffLink}${helpLine}`, 200, null, request);
 }
 
-const helpLine = '<p class="small">Need help? Email <a href="mailto:hello@bikeboxhire.io">hello@bikeboxhire.io</a>.</p>';
-const lostLine = '<p class="small">Lost your code? It\'s in your confirmation email and on the booking page you saw after paying. Otherwise the shop staff can check you in.</p>';
-const customerForm = (code) => `<form method="post" action="/t/${code}"><label for="code">Pick-up code</label>
-  <input id="code" name="code" class="code" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" placeholder="000000" autofocus>
-  <button>Confirm</button></form>`;
+const lostLine = '<p class="small">Lost your code? It\'s in your confirmation email and on the page you saw after paying. Otherwise the shop staff can check you in.</p>';
 
+// ---------- Counter tag: drop-off ----------
 async function placeTag(request, env, code) {
   const place = code && await env.DB.prepare(`SELECT * FROM locations WHERE tag_code = ?`).bind(code).first();
   if (!place) return page('Tag not recognised', '<p>This tag isn\'t linked to a collection point.</p>', 404);
-  const parts = await readToken(env, cookie(request, 'bbh_tap'));
-  if (!parts) {
-    return page(place.name, `<p>Tap the tag on the <strong>bike box</strong> first, then tap this one.</p>${helpLine}`);
+  const remembered = await rememberedBooking(request, env);
+  const open = (k) => k && !k.returned_at && !k.dropped_off_at;
+
+  if (request.method === 'POST') {
+    const form = await request.formData();
+    let k;
+    if (form.get('use') === 'remembered') {
+      k = remembered;
+    } else {
+      if (await tooManyGuesses(env, request)) return page('Too many tries', tooManyText, 429);
+      k = await bookingByCode(env, cleanCode(form.get('code')));
+      if (!k) {
+        await noteWrongGuess(env, request);
+        return page('Code not recognised', `<p>That code doesn't match an open hire. Check the 6-digit code in your confirmation email.</p>${codeForm('/p/' + code)}${helpLine}`, 404);
+      }
+    }
+    if (!k) return page('Sorry', `<p>Please type your pick-up code.</p>${codeForm('/p/' + code)}`, 400);
+    if (k.dropped_off_at || k.returned_at) return redirect('/my/', [await hireCookie(env, k)]);
+    if (k.start_date > todayUK()) {
+      return page('Not started yet', `<p>Your hire starts on <strong>${e(prettyDate(k.start_date))}</strong>. To collect, tap the tag <strong>on the box</strong>.</p>`);
+    }
+    const wrong = k.location_id !== place.id;
+    await recordEvent(env, k.id, 'dropped_off', 'customer', {
+      locationId: place.id, note: wrong ? `Wrong place: left at ${place.name}, booked at ${k.location_name}` : null,
+    });
+    if (wrong) {
+      return page('Dropped off, but…', `<p>We've recorded your drop-off at <strong>${e(place.name)}</strong>, but your box was booked to come back to <strong>${e(k.location_name)}</strong>. We'll be in touch. Please don't leave without telling the staff.</p>${helpLine}`,
+        200, await hireCookie(env, k));
+    }
+    return redirect('/my/?done=dropped', [await hireCookie(env, k)]);
   }
-  const [bookingId, event] = parts;
-  const k = await env.DB.prepare(`SELECT k.*, l.name AS location_name FROM bookings k JOIN locations l ON l.id = k.location_id WHERE k.id = ?`).bind(Number(bookingId)).first();
-  if (!k) return page('Sorry', '<p>Please tap the box tag again.</p>');
-  if (k.location_id !== place.id) {
-    await recordEvent(env, k.id, `${event}_at_place`, 'customer', { locationId: place.id, note: `Wrong place: tapped ${place.name}, booking is at ${k.location_name}` });
-    return page('Wrong place', `<p>This tag is at <strong>${e(place.name)}</strong>, but your booking is at <strong>${e(k.location_name)}</strong>. Please email <a href="mailto:hello@bikeboxhire.io">hello@bikeboxhire.io</a>.</p>`,
-      200, setCookie('bbh_tap', '', 0));
+
+  if (open(remembered) && remembered.start_date <= todayUK()) {
+    return page('Drop off your box', `<p class="lead">${e(BOX_TYPES[remembered.box_type])} box, booking ${e(remembered.ref)}.</p>
+      <form method="post" action="/p/${code}"><input type="hidden" name="use" value="remembered"><button>Confirm drop-off at ${e(place.name)}</button></form>
+      <details><summary>Not your box?</summary>${codeForm('/p/' + code)}</details>${helpLine}`, 200, null, request);
   }
-  await recordEvent(env, k.id, `${event}_at_place`, 'customer', { locationId: place.id });
-  return page('All done', `<p class="big">✓ Thanks</p><p>${event === 'collected' ? 'Collection' : 'Drop-off'} confirmed at ${e(place.name)}.</p>`,
-    200, setCookie('bbh_tap', '', 0));
+  return page(`Drop off at ${place.name}`, `<p class="lead">Returning a box? Enter your pick-up code.</p>${codeForm('/p/' + code)}
+    <p class="small">Collecting? Tap the tag on the box instead.</p>${helpLine}`, 200, null, request);
 }
 
 // ---------- Shop staff ----------
@@ -269,16 +253,7 @@ async function staffAction(request, env, box, booking, url) {
   return page('Saved', `<p class="big">✓</p><p>${done[action]}</p>`);
 }
 
-// ---------- Simple phone-friendly page ----------
-function page(title, body, status = 200, cookieHeader) {
-  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
-  if (cookieHeader) headers['set-cookie'] = cookieHeader;
-  return new Response(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex"><title>${e(title)} | BikeBoxHire.io</title>
-<style>body{font-family:system-ui,sans-serif;margin:0;background:#fff4ef;color:#000;font-size:17px;line-height:1.5}
-header{background:#000;color:#fff;padding:14px 20px;font-weight:700;letter-spacing:.06em}main{padding:22px 20px;max-width:520px;margin:0 auto}
-h1{font-size:22px;margin:0 0 12px}label{display:block;margin:14px 0 8px;font-weight:600}input{display:block;width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #000;margin-top:6px;background:#fff}
-button{display:block;width:100%;font:inherit;padding:14px;margin:12px 0;background:#000;color:#fff;border:0;border-radius:3px}button.warn{background:#a1281b}
-.big{font-size:40px;margin:0}input.code{font-size:36px;letter-spacing:10px;text-align:center;padding:14px 8px;font-variant-numeric:tabular-nums}.small{font-size:14px;color:#555}a{color:#000}</style></head>
-<body><header>BIKEBOXHIRE.IO</header><main><h1>${e(title)}</h1>${body}</main></body></html>`, { status, headers });
+// ---------- Page shell (same look as "My hire") ----------
+function page(title, body, status = 200, cookieHeader = null, request = null) {
+  return appPage(title, body, { status, cookies: cookieHeader ? [cookieHeader] : [], request });
 }

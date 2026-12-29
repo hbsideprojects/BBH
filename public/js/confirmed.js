@@ -21,7 +21,8 @@
         box.innerHTML = '<h1 class="script">You\'re booked!</h1>' +
           '<p class="lead">A confirmation email is on its way.</p>' +
           (b.pickup_code ? '<div class="pickup-code"><p>Your pick-up code</p><p class="pickup-code__num">' + esc(b.pickup_code) + '</p>' +
-            '<p>When you collect, tap your phone on the tag on the box and type this code. Use it again when you drop off. It\'s in your email too.</p></div>' : '') +
+            '<p>To collect, tap your phone on the tag on the box and type this code. To drop off, tap the tag at the shop counter (or in the locker) and type it again. It\'s in your email too.</p></div>' : '') +
+          (b.hire_link ? '<p><a class="btn btn--dark" href="' + esc(b.hire_link) + '">Open my hire page</a><br><small>Dates, address and map, packing steps and a race checklist.</small></p>' : '') +
           '<div class="details-list"><p><strong>Reference:</strong> ' + esc(b.ref) + '</p>' +
           '<p><strong>Box:</strong> ' + esc(b.box_name) + ', ' + esc(b.hire_days) + ' days</p>' +
           '<p><strong>Collect:</strong> ' + esc(pretty(b.start_date)) + '</p>' +

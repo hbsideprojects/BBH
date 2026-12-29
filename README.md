@@ -70,9 +70,14 @@ blocked day, the return moves to the next open day at no extra charge.
 Every box and every collection point has a tag link, shown in /admin →
 Boxes & places. Write each one onto an NTAG215 sticker with NXP TagWriter.
 
-- Customer taps the box tag, types the 6-digit pick-up code from their confirmation email: "collected"
-  (or "dropped off" on the way back). Then taps the counter tag to confirm
-  the place.
+- Collecting: the customer taps the box tag and types the 6-digit pick-up
+  code from their confirmation email. That records "collected".
+- Dropping off: the customer taps the tag on the shop counter (or inside the
+  locker) and types the same code. The box isn't tapped.
+- Their "My hire" page (/my/) shows dates, opening hours, address and map,
+  status, packing steps and a race checklist. It opens from the email link
+  or the code, and stays open on their phone until the hire is closed.
+  Packing video links are added in /admin → Settings (hidden until then).
 - Shop staff tap the box tag, enter the shop PIN once, and press
   "Returned: OK" or "Returned: damaged". Self-storage returns are checked by
   Hugo in /admin → Bookings.

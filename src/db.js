@@ -88,9 +88,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS pin_attempts (
      location_id INTEGER NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`,
 
-  // Wrong pick-up codes typed on a box's tag page (10 tries an hour per box)
-  `CREATE TABLE IF NOT EXISTS code_attempts (
-     box_id INTEGER NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  // Wrong pick-up codes, per phone ("d:<id>") and per internet address ("i:<ip>")
+  `CREATE TABLE IF NOT EXISTS tap_attempts (
+     who TEXT NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE INDEX IF NOT EXISTS tap_attempts_at ON tap_attempts (at)`,
 ];
 
 // Columns added after the first version. Adding a column that already
@@ -107,6 +108,8 @@ const ADDED_COLUMNS = [
   `ALTER TABLE bookings ADD COLUMN dropped_off_at TEXT`,      // customer says it's back (tap)
   `ALTER TABLE bookings ADD COLUMN return_condition TEXT`,    // 'ok' or 'damaged' once checked
   `ALTER TABLE bookings ADD COLUMN pickup_code TEXT`,         // 6 digits, typed after tapping the box
+  // Opening hours per weekday, e.g. {"1":"10:00-17:00","6":"10:00-16:00"}. Empty = default for its kind.
+  `ALTER TABLE locations ADD COLUMN open_hours TEXT`,
 ];
 
 let ready = false;
