@@ -14,6 +14,8 @@
 import { handleEnquiry } from './enquiry.js';
 import { handleTag } from './nfc.js';
 import { handleMyHire } from './myhire.js';
+import { trackerReminders } from './tracker.js';
+import { ensureSchema } from './db.js';
 import { bookingOptions, calendar, checkout, bookingStatus, stripeWebhook, json } from './booking.js';
 import { handleAdmin } from './admin.js';
 
@@ -26,6 +28,12 @@ const OLD_PATHS = {
 };
 
 export default {
+  // Daily check: remind Hugo about tracker share links to send or renew
+  async scheduled(event, env, ctx) {
+    await ensureSchema(env.DB);
+    ctx.waitUntil(trackerReminders(env));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
 

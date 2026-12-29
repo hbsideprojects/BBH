@@ -13,6 +13,7 @@
  */
 import { ensureSchema } from './db.js';
 import { escapeHtml as e } from './email.js';
+import { liveTracker, trackerExpires, trackerNetwork } from './tracker.js';
 import { BOX_TYPES, prettyDate, hoursOn, openHours, WEEKDAYS, todayUK } from './booking.js';
 import {
   readToken, cookie, setCookie, HIRE_COOKIE, hireToken, hireSeconds, cleanCode,
@@ -126,6 +127,8 @@ function hireView(k, videos, done) {
 
   <section class="card next">${next}</section>
 
+  ${trackerCard(k, s)}
+
   <section class="card code"><p class="label">Pick-up code</p><p class="codenum">${e(k.pickup_code || '')}</p>
     <p class="small">Type this after tapping the box (to collect) and the ${k.location_kind === 'locker' ? 'locker' : 'counter'} tag (to drop off). Keep it to yourself.</p></section>
 
@@ -172,6 +175,24 @@ function hireView(k, videos, done) {
     count();
   })();
   </script>`;
+}
+
+function trackerCard(k, s) {
+  const live = liveTracker(k);
+  const note = '<p class="small">Your phone may alert you that an unknown tracker is travelling with you. That\'s the box\'s tracker, so please leave it in place.</p>';
+  if (s === 1 && live) {
+    const net = trackerNetwork(live);
+    return `<section class="card"><h2>Follow your box</h2><p>Your box has a location tracker on ${e(net)}.</p>
+      <a class="btn" href="${e(live)}" target="_blank" rel="noopener">Open tracker</a>
+      <p class="small">Sign in with ${net.startsWith('Apple') ? 'an Apple Account' : 'a Google account'} to view it. This link works until ${e(shortDate(trackerExpires(k)))}; we'll send a fresh one if your hire runs longer.</p>${note}</section>`;
+  }
+  if (s === 1) {
+    return `<section class="card"><h2>Follow your box</h2><p>Your box has a location tracker. ${k.tracker_url ? 'Your last link has expired, so we\'re sending a fresh one' : 'We\'ll email you a link to follow it shortly'}, and it will show here too.</p>${note}</section>`;
+  }
+  if (s === 0) {
+    return `<section class="card muted"><p class="small"><strong>Location tracker:</strong> your box has one built in. After collection we'll email you a link to follow it. Your phone may alert you that an unknown tracker is travelling with you: that's the box's, so please leave it in place.</p></section>`;
+  }
+  return '';
 }
 
 function completeView(k) {

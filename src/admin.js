@@ -24,6 +24,7 @@ import { stripe } from './stripe.js';
 import { escapeHtml as e } from './email.js';
 import { sendCustomerEmail, openHours, DEFAULT_HOURS, plannedMoves } from './booking.js';
 import { makePickupCode } from './tokens.js';
+import { cleanTrackerUrl, trackerExpires, liveTracker, trackerTodo, sendTrackerToCustomer, TRACKER_DAYS } from './tracker.js';
 import { VIDEO_SETTING, parseVideos } from './myhire.js';
 import { BOX_TYPES, HIRES, BUSY, WEEKDAYS, DEFAULT_OPEN_DAYS, addDays, pounds, todayUK, getRules, returnDate, dayList, openDays, blockedPeriods } from './booking.js';
 
@@ -164,6 +165,18 @@ async function handleAction(path, f, env, origin) {
     return `Added booking ${ref}: collect ${start}, return ${end}. Pick-up code shown in Bookings; press "Resend confirmation" to email it.`;
   }
 
+  if (path === '/admin/booking/tracker') {
+    const k = await db.prepare(`SELECT * FROM bookings WHERE id = ? AND status = 'confirmed'`).bind(Number(get('id'))).first();
+    if (!k) throw new Error('Booking not found');
+    if (k.returned_at) throw new Error('That box is already checked in, so the link is no longer shown');
+    const url = cleanTrackerUrl(get('tracker_url'));
+    if (!url) throw new Error('Paste the share link from Find My (Apple) or Find Hub (Google). It should start with https://');
+    const renewed = !!k.tracker_url;
+    await db.prepare(`UPDATE bookings SET tracker_url = ?, tracker_set_at = datetime('now') WHERE id = ?`).bind(url, k.id).run();
+    await sendTrackerToCustomer(env, { ...k, tracker_url: url }, origin, renewed);
+    return `${k.ref}: tracker link saved, emailed to ${k.email} and shown on their hire page. It expires in ${TRACKER_DAYS} days.`;
+  }
+
   if (path === '/admin/booking/resend') {
     const k = await db.prepare(`SELECT * FROM bookings WHERE id = ? AND status = 'confirmed'`).bind(Number(get('id'))).first();
     if (!k) throw new Error('Booking not found');
@@ -179,7 +192,7 @@ async function handleAction(path, f, env, origin) {
     if (event === 'checked_damaged' && !get('note')) throw new Error('Please say what is damaged');
     const k = await db.prepare(`SELECT * FROM bookings WHERE id = ?`).bind(Number(get('id'))).first();
     if (!k) throw new Error('Booking not found');
-    await recordEvent(env, k.id, event, 'admin', { locationId: k.location_id, note: get('note') || null });
+    await recordEvent(env, k.id, event, 'admin', { locationId: k.location_id, note: get('note') || null, origin });
     return `${k.ref}: ${EVENT_NAMES[event]}`;
   }
 
@@ -296,7 +309,7 @@ async function renderPage(env, params) {
  .tl th.box{min-width:150px;text-align:left;padding:4px 8px;font-size:13px;position:sticky;left:0;background:#fff;z-index:1}
  .tl .wk{background:#faf8f6} .tl .today{outline:2px solid #000;outline-offset:-2px} .tl .bk{background:#2b2b23;color:#fff} .tl .clean{background:#c9c4bf}
  .tl .blk{background:repeating-linear-gradient(45deg,#f3b9ae,#f3b9ae 4px,#fff 4px,#fff 8px)} .tl .pend{background:#f2ee9e}
- .tline span{white-space:nowrap} .tline .bad{color:#a1281b;font-weight:600} .tline .todo{color:#a1281b} .hours{white-space:nowrap;font-size:13px} .hours input[type=time]{padding:2px;font-size:13px} .hours label{display:inline-block;width:52px}
+ .tline span{white-space:nowrap} .tline .bad{color:#a1281b;font-weight:600} .tline .todo{color:#a1281b} .tracker{margin:6px 0} .hours{white-space:nowrap;font-size:13px} .hours input[type=time]{padding:2px;font-size:13px} .hours label{display:inline-block;width:52px}
  code{background:#f3f1ee;padding:2px 5px;font-size:12px;user-select:all}
  .legend{display:flex;gap:16px;flex-wrap:wrap;margin:8px 0;font-size:13px} .legend i{display:inline-block;width:14px;height:14px;vertical-align:-2px;margin-right:5px}
 </style></head><body>
@@ -335,7 +348,7 @@ function bookingTable(rows, today, back, { actions = true } = {}) {
              <input name="reason" placeholder="Reason, e.g. cracked shell" required><button>Charge card</button></form>`
         : '<small>no saved card</small>';
       const act = k.status !== 'confirmed' ? '' :
-        stepButtons(k, back) + '<br>' + charge + ' ' +
+        stepButtons(k, back) + trackerCell(k, back) + '<br>' + charge + ' ' +
         btn('/admin/booking/resend', k.id, 'Resend confirmation', back, `Email ${k.email} their confirmation and pick-up code again?`) + ' ' +
         btn('/admin/booking/cancel', k.id, 'Cancel', back, `Cancel ${k.ref}? This frees the box. Refund in Stripe separately.`);
       return `<tr class="${cls}"><td><strong>${e(k.ref)}</strong>${k.notes ? `<br><small>${e(k.notes)}</small>` : ''}</td><td>${statusPill(k, today)}</td>
@@ -358,6 +371,19 @@ function stepButtons(k, back) {
   out += `<form method="post" action="/admin/booking/event" class="inline"><input type="hidden" name="id" value="${k.id}"><input type="hidden" name="back" value="${back}">
     <input type="hidden" name="event" value="checked_damaged"><input name="note" placeholder="What's damaged?" required><button>Checked: damaged</button></form>`;
   return out;
+}
+
+/** Tracker share link: paste box while the box is out, with its expiry. */
+function trackerCell(k, back) {
+  if (k.status !== 'confirmed' || !k.collected_at || k.returned_at) return '';
+  const todo = trackerTodo(k);
+  const live = liveTracker(k);
+  const state = !k.tracker_url ? '<strong style="color:#a1281b">No tracker link yet</strong>'
+    : live ? `Tracker link sent, expires ${short(trackerExpires(k))}${todo === 'renew' ? ' <strong style="color:#a1281b">renew it</strong>' : ''}`
+    : '<strong style="color:#a1281b">Tracker link expired</strong>';
+  return `<div class="tracker"><small>${state}</small>
+    <form method="post" action="/admin/booking/tracker" class="inline"><input type="hidden" name="id" value="${k.id}"><input type="hidden" name="back" value="${back}">
+    <input name="tracker_url" type="url" placeholder="Paste Find My / Find Hub share link" size="34" required><button>${k.tracker_url ? 'Send new link' : 'Send link'}</button></form></div>`;
 }
 
 /** Booked → collected → dropped off → checked, with who recorded each step. */
@@ -398,6 +424,8 @@ async function dashboard(env, params) {
   await withEvents(env, late.results);
   const lateRows = late.results.filter((k) => !k.dropped_off_at);
   const checkRows = late.results.filter((k) => k.dropped_off_at);
+  const { results: outNow } = await db.prepare(`${BOOKING_SQL} WHERE k.status = 'confirmed' AND k.collected_at IS NOT NULL AND k.returned_at IS NULL ORDER BY k.end_date`).all();
+  const trackerRows = outNow.filter((k) => trackerTodo(k));
   const mini = (rows, what) => rows.length
     ? `<table>${rows.map((k) => `<tr><td><strong>${e(k.ref)}</strong><br><small>${e(k.name)} ${e(k.phone || '')}</small></td>
         <td>${e(BOX_TYPES[k.box_type])}<br><small>${e(k.box_label)} @ ${e(k.location_name)}</small></td>
@@ -422,6 +450,9 @@ async function dashboard(env, params) {
     <div class="panel"><h2>Going out: ${dayLabel}</h2>${mini(out.results, 'out')}</div>
     <div class="panel"><h2>Coming back: ${dayLabel}</h2>${mini(back.results, 'back')}</div>
   </div>
+  ${trackerRows.length ? `<h2>Tracker links to send or renew</h2>
+    <small>Make a share link in Find My (Apple) or Find Hub (Google) for the box's tracker and paste it. It's emailed to the customer and shown on their hire page. Links last ${TRACKER_DAYS} days.</small>
+    <table>${trackerRows.map((k) => `<tr><td><strong>${e(k.ref)}</strong><br><small>${e(k.name)}</small></td><td>${e(k.box_label)}<br><small>back ${short(k.end_date)}</small></td><td>${trackerCell(k, 'dashboard')}</td></tr>`).join('')}</table>` : ''}
   ${checkRows.length ? `<h2>To check in: dropped off, waiting for the shop or you to check the box</h2>
     <small>The hire only closes (and the customer's card is safe) once the box is checked. Self-storage returns are yours to check.</small>
     ${bookingTable(checkRows, today, 'dashboard')}` : ''}
@@ -698,7 +729,7 @@ async function inventory(env) {
     <form method="post" action="/admin/box/move" class="inline"><input type="hidden" name="id" value="${b.id}"><input type="hidden" name="back" value="inventory"><select name="location_id">${locOptions}</select><button>Move</button></form></td>
     <td>${b.active ? 'Available' : 'Off (repair/retired)'}</td><td>${btn('/admin/box/toggle', b.id, b.active ? 'Switch off' : 'Switch on', 'inventory')}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No boxes yet. Add a collection point first, then your boxes.</td></tr>'}
   </table>
-  <form method="post" action="/admin/box" class="add"><input type="hidden" name="back" value="inventory"><input name="label" placeholder="Label, e.g. Box 1 (GPS #1)" required>
+  <form method="post" action="/admin/box" class="add"><input type="hidden" name="back" value="inventory"><input name="label" placeholder="Label, e.g. Box 1 (tracker 1)" required>
    <select name="type">${typeOptions}</select><select name="location_id" required>${locOptions}</select><button class="dark">Add box</button></form>
 
   <h2>Collection points</h2>

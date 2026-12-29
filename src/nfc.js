@@ -26,6 +26,7 @@
 import { ensureSchema } from './db.js';
 import { sendEmail, escapeHtml as e } from './email.js';
 import { BOX_TYPES, todayUK, addDays, prettyDate } from './booking.js';
+import { askForTracker } from './tracker.js';
 import { makeToken, readToken, cookie, setCookie, cleanCode, tooManyGuesses, noteWrongGuess } from './tokens.js';
 import { appPage, codeForm, helpLine, tooManyText, bookingByCode, rememberedBooking, hireCookie, redirect } from './myhire.js';
 
@@ -42,12 +43,18 @@ const SOURCE_NAMES = { customer: 'customer tap', shop: 'shop staff', admin: 'you
 export const sourceName = (s) => SOURCE_NAMES[s] || s;
 
 /** Records a step on a booking and updates its status columns. Used by taps and by /admin. */
-export async function recordEvent(env, bookingId, event, source, { locationId = null, note = null } = {}) {
+export async function recordEvent(env, bookingId, event, source, { locationId = null, note = null, origin = null } = {}) {
   const db = env.DB;
+  const before = await db.prepare(`SELECT collected_at FROM bookings WHERE id = ?`).bind(bookingId).first();
   await db.prepare(`INSERT INTO booking_events (booking_id, event, source, location_id, note) VALUES (?, ?, ?, ?, ?)`)
     .bind(bookingId, event, source, locationId, note).run();
   if (event === 'collected') {
     await db.prepare(`UPDATE bookings SET collected_at = COALESCE(collected_at, datetime('now')) WHERE id = ?`).bind(bookingId).run();
+    if (before && !before.collected_at) {
+      // First collection: ask Hugo for the tracker share link
+      const k = await db.prepare(`SELECT k.*, b.label AS box_label FROM bookings k JOIN boxes b ON b.id = k.box_id WHERE k.id = ?`).bind(bookingId).first();
+      await askForTracker(env, k, origin);
+    }
   }
   if (event === 'dropped_off') {
     await db.prepare(`UPDATE bookings SET dropped_off_at = COALESCE(dropped_off_at, datetime('now')) WHERE id = ?`).bind(bookingId).run();
@@ -138,7 +145,7 @@ export async function handleTag(request, env) {
       return page('Code not recognised', `<p>That code doesn't match a collection for this box today.</p>
         <p>Check the 6-digit pick-up code in your confirmation email and try again.</p>${codeForm('/t/' + code)}${lostLine}${helpLine}`, 404);
     }
-    if (!booking.collected_at) await recordEvent(env, booking.id, 'collected', 'customer', { locationId: booking.location_id });
+    if (!booking.collected_at) await recordEvent(env, booking.id, 'collected', 'customer', { locationId: booking.location_id, origin: new URL(request.url).origin });
     return redirect('/my/?done=collected', [await hireCookie(env, booking)]);
   }
 
@@ -256,7 +263,7 @@ async function staffAction(request, env, box, booking, url) {
   const note = String(form.get('note') || '').trim().slice(0, 500) || null;
   if (!['collected', 'checked_ok', 'checked_damaged'].includes(action)) return page('Sorry', '<p>Unknown action.</p>', 400);
   if (action === 'checked_damaged' && !note) return page('Sorry', '<p>Please say what\'s damaged.</p>', 400);
-  await recordEvent(env, booking.id, action, 'shop', { locationId: booking.location_id, note });
+  await recordEvent(env, booking.id, action, 'shop', { locationId: booking.location_id, note, origin: url.origin });
   const done = { collected: 'Handed over. Thanks!', checked_ok: 'Checked in as OK. Thanks!', checked_damaged: 'Checked in as damaged. Hugo has been told. Thanks!' };
   return page('Saved', `<p class="big">✓</p><p>${done[action]}</p>`);
 }

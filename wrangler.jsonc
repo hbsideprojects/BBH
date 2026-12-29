@@ -30,8 +30,13 @@
     // Booking rules
     "TURNAROUND_DAYS": "1",      // days between a return and the next collection
     "MIN_NOTICE_DAYS": "1",      // earliest collection = today + this
-    "SHOP_COMMISSION": "0.25"    // bike shop commission shown on the admin page
+    "SHOP_COMMISSION": "0.25",   // bike shop commission shown on the admin page
+    // Address used in links in the daily reminder email. Change to the
+    // workers.dev test address while testing, if you want working links.
+    "PUBLIC_URL": "https://bikeboxhire.io"
   },
+  // Daily at 8am UK winter time (7am in summer): tracker link reminders
+  "triggers": { "crons": ["0 8 * * *"] },
   // Secrets (set in Cloudflare, never here): STRIPE_SECRET_KEY,
   // STRIPE_WEBHOOK_SECRET, ADMIN_PASSWORD, RESEND_API_KEY (emails via resend.com)
 

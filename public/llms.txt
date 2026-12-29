@@ -4,14 +4,14 @@
 > road cyclists, and adventure riders across Scotland's central belt
 > (Edinburgh and Glasgow). Customers hire a Road/Gravel or TT/Aero box for
 > a fixed period, collect it from a partner bike shop or storage locker,
-> pack their bike using the included guides and GPS tracker, and return it
+> pack their bike using the included guides and location tracker, and return it
 > after their trip or race.
 
 ## Key facts
 
 - Two box types: Road/Gravel (fits road and gravel bikes) and TT/Aero
   (fits TT/aero, MTB, and electric bikes).
-- Hard-shell construction with a built-in GPS tracker, packing foam, and
+- Hard-shell construction with a built-in location tracker, packing foam, and
   disc brake protection included with every hire.
 - Pricing: 7-day hire £99, 10-day hire £135. £200 damage deposit: no money
   is taken; the card is saved with Stripe and only charged for damage or a
@@ -25,7 +25,7 @@
 ## Pages
 
 - [Frequently Asked Questions](https://bikeboxhire.io/faq/): full Q&A
-  covering pricing, fit, collection, deposits, GPS tracking, and
+  covering pricing, fit, collection, deposits, location tracking, and
   cancellations.
 - [Cycling Shop Partnerships](https://bikeboxhire.io/bike-shop-partner/):
   information for bike shops interested in hosting boxes and earning

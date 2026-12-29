@@ -116,6 +116,10 @@ const ADDED_COLUMNS = [
   `ALTER TABLE bookings ADD COLUMN pickup_code TEXT`,         // 6 digits, typed after tapping the box
   // Opening hours per weekday, e.g. {"1":"10:00-17:00","6":"10:00-16:00"}. Empty = default for its kind.
   `ALTER TABLE locations ADD COLUMN open_hours TEXT`,
+  // Tracker share link pasted by Hugo after collection (Find My / Find Hub, lasts 7 days)
+  `ALTER TABLE bookings ADD COLUMN tracker_url TEXT`,
+  `ALTER TABLE bookings ADD COLUMN tracker_set_at TEXT`,
+  `ALTER TABLE bookings ADD COLUMN tracker_reminded_at TEXT`,
 ];
 
 let ready = false;

@@ -500,7 +500,7 @@ export async function sendCustomerEmail(env, bookingId, origin = 'https://bikebo
       `Your hire page (dates, address, map and a race packing checklist): ${myHire}`, '',
       `Collecting: tap your phone on the BikeBoxHire.io tag on the box and type your pick-up code, ${k.pickup_code}.`,
       `Dropping off: tap ${tag} and type the same code. Keep it to yourself: it's what proves the box is yours.`,
-      'We\'ll send your GPS tracking link shortly after collection.',
+      'Your box has a location tracker (Apple Find My or Google Find Hub). We\'ll email you a link to follow it shortly after collection. Your phone may alert you that an unknown tracker is travelling with you: that\'s the box\'s tracker, so please leave it in place.',
       'Damage deposit: no money was taken. Your card is saved securely with Stripe and is only charged (up to £200) if the box is damaged or returned late, as set out in our Terms: https://bikeboxhire.io/terms/',
       'Need more time? Message us before your return date to extend for £15 per day.', '',
       'Questions? Just reply to this email.', '', 'BikeBoxHire.io'].join('\n'),
@@ -510,7 +510,7 @@ export async function sendCustomerEmail(env, bookingId, origin = 'https://bikebo
       <p><a href="${escapeHtml(myHire)}" style="display:inline-block;background:#000;color:#fff;padding:12px 20px;text-decoration:none;font-weight:bold">Open your hire page</a><br><small>Dates, address and map, packing steps and a race checklist.</small></p>
       <p><strong>Collecting:</strong> tap your phone on the BikeBoxHire.io tag on the box and type this code.<br>
       <strong>Dropping off:</strong> tap ${escapeHtml(tag)} and type the same code. Keep it to yourself: it's what proves the box is yours.</p>
-      <p>We'll send your GPS tracking link shortly after collection.</p>
+      <p><strong>Location tracker:</strong> your box has one (Apple Find My or Google Find Hub). We'll email you a link to follow it shortly after collection. Your phone may alert you that an unknown tracker is travelling with you: that's the box's tracker, so please leave it in place.</p>
       <p><strong>Damage deposit:</strong> no money was taken. Your card is saved securely with Stripe and is only charged (up to £200) if the box is damaged or returned late, as set out in our <a href="https://bikeboxhire.io/terms/">Terms</a>.</p>
       <p>Need more time? Message us before your return date to extend for £15 per day.</p>
       <p>Questions? Just reply to this email.</p><p>BikeBoxHire.io</p>`,
