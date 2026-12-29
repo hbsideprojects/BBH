@@ -3,9 +3,12 @@
  * Protected by a password (Cloudflare secret ADMIN_PASSWORD).
  * Any username works; the browser asks for it once.
  *
- * Tabs (laid out like the Booqable back office, trimmed for 4 boxes):
+ * Tabs (laid out like the Booqable back office, sized for a small fleet that grows):
  *  - Dashboard: going out / coming back (today or any day), late returns,
  *    where each box is, this month's numbers
+ *  - Stock: every box, where it is, status and next booking, totals by
+ *    type and place, a moves to-do list with "do by" dates, move history,
+ *    and adding new boxes
  *  - Calendar: every box across six weeks, with bookings and blocked dates
  *  - Bookings: search and filter; mark collected / returned; charge a
  *    saved card; cancel; add a booking by hand
@@ -25,7 +28,7 @@ import { VIDEO_SETTING, parseVideos } from './myhire.js';
 import { BOX_TYPES, HIRES, BUSY, WEEKDAYS, DEFAULT_OPEN_DAYS, addDays, pounds, todayUK, getRules, returnDate, dayList, openDays, blockedPeriods } from './booking.js';
 
 const TABS = [
-  ['dashboard', 'Dashboard'], ['calendar', 'Calendar'], ['bookings', 'Bookings'], ['clients', 'Clients'],
+  ['dashboard', 'Dashboard'], ['stock', 'Stock'], ['calendar', 'Calendar'], ['bookings', 'Bookings'], ['clients', 'Clients'],
   ['inventory', 'Boxes & places'], ['blocked', 'Blocked dates'], ['settings', 'Settings'], ['enquiries', 'Enquiries'],
 ];
 
@@ -104,9 +107,12 @@ async function handleAction(path, f, env, origin) {
 
   if (path === '/admin/box') {
     if (!get('label') || !BOX_TYPES[get('type')] || !Number(get('location_id'))) throw new Error('Label, type and location are required');
-    await db.prepare(`INSERT INTO boxes (label, type, location_id) VALUES (?, ?, ?)`)
-      .bind(get('label'), get('type'), Number(get('location_id'))).run();
-    return `Added box ${get('label')}`;
+    const loc = await db.prepare(`SELECT * FROM locations WHERE id = ?`).bind(Number(get('location_id'))).first();
+    if (!loc) throw new Error('Pick where the box starts');
+    const box = await db.prepare(`INSERT INTO boxes (label, type, location_id, tag_code) VALUES (?, ?, ?, ?) RETURNING id`)
+      .bind(get('label'), get('type'), loc.id, makeTagCode()).first();
+    await db.prepare(`INSERT INTO box_moves (box_id, to_location_id, note) VALUES (?, ?, 'Added')`).bind(box.id, loc.id).run();
+    return `Added box ${get('label')} at ${loc.name}. Its NFC tag link is under Boxes & places. Customers can book it straight away.`;
   }
 
   if (path === '/admin/box/toggle') {
@@ -115,8 +121,21 @@ async function handleAction(path, f, env, origin) {
   }
 
   if (path === '/admin/box/move') {
-    await db.prepare(`UPDATE boxes SET location_id = ? WHERE id = ?`).bind(Number(get('location_id')), Number(get('id'))).run();
-    return 'Box moved';
+    const box = await db.prepare(`SELECT b.*, l.name AS location_name FROM boxes b JOIN locations l ON l.id = b.location_id WHERE b.id = ?`).bind(Number(get('id'))).first();
+    const to = await db.prepare(`SELECT * FROM locations WHERE id = ?`).bind(Number(get('location_id'))).first();
+    if (!box || !to) throw new Error('Box or place not found');
+    if (box.location_id === to.id) return `${box.label} is already at ${to.name}`;
+    await db.batch([
+      db.prepare(`UPDATE boxes SET location_id = ? WHERE id = ?`).bind(to.id, box.id),
+      db.prepare(`INSERT INTO box_moves (box_id, from_location_id, to_location_id, note) VALUES (?, ?, ?, ?)`)
+        .bind(box.id, box.location_id, to.id, get('note') || null),
+    ]);
+    // Bookings keep their own collection point, so warn if this leaves one stranded
+    const stranded = await db.prepare(
+      `SELECT ref, start_date FROM bookings WHERE box_id = ? AND status = 'confirmed' AND start_date >= ? AND location_id != ? ORDER BY start_date LIMIT 1`
+    ).bind(box.id, todayUK(), to.id).first();
+    return `Moved ${box.label}: ${box.location_name} → ${to.name}.` +
+      (stranded ? ` Note: ${stranded.ref} (${stranded.start_date}) collects from its old place, so it's now on the moves to-do list.` : '');
   }
 
   if (path === '/admin/booking') {
@@ -247,7 +266,7 @@ async function handleAction(path, f, env, origin) {
 
 async function renderPage(env, params) {
   const tab = TABS.some(([id]) => id === params.get('tab')) ? params.get('tab') : 'dashboard';
-  const views = { dashboard, calendar, bookings, clients, inventory, blocked, settings, enquiries };
+  const views = { dashboard, stock, calendar, bookings, clients, inventory, blocked, settings, enquiries };
   const body = await views[tab](env, params);
   const msg = params.get('msg');
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -406,51 +425,143 @@ async function dashboard(env, params) {
     ${bookingTable(checkRows, today, 'dashboard')}` : ''}
   ${lateRows.length ? `<h2 style="color:#a1281b">Late: past return day and not dropped off</h2>${bookingTable(lateRows, today, 'dashboard')}` : ''}
   <h2>Where are the boxes?</h2>
-  <small>Based on bookings. "Needs moving" means the next customer collects from a different place than where the box is kept: move it, then use "Move" under Boxes &amp; places.</small>
+  <small>Based on bookings. "Needs moving" means the next customer collects from a different place than where the box is kept. See <a href="/admin?tab=stock">Stock</a> for the moves to-do list.</small>
   ${await whereTable(env, today)}`;
 }
 
-async function whereTable(env, today) {
+/**
+ * Where every box is and what happens to it next. Used by the Dashboard
+ * and the Stock tab. A move is needed when the next customer collects from
+ * a different place than where the box is kept; the "do by" date is the
+ * latest of Hugo's days (Settings) before that collection, from when the
+ * box is free, when the destination is open (lockers: any of his days).
+ */
+async function boxStates(env, today) {
   const db = env.DB;
   const r = await getRules(env);
-  const { results: boxes } = await db.prepare(
-    `SELECT b.*, l.name AS location_name FROM boxes b JOIN locations l ON l.id = b.location_id WHERE b.active = 1 ORDER BY b.type, b.label`).all();
-  const { results: locs } = await db.prepare(`SELECT * FROM locations`).all();
-  const rows = [];
+  const [{ results: boxes }, { results: locs }] = await Promise.all([
+    db.prepare(`SELECT b.*, l.name AS location_name, l.kind AS location_kind FROM boxes b JOIN locations l ON l.id = b.location_id ORDER BY b.active DESC, b.type, b.label`).all(),
+    db.prepare(`SELECT * FROM locations`).all(),
+  ]);
+  const states = [];
   for (const b of boxes) {
-    const out = await db.prepare(
-      `SELECT k.ref, k.end_date, l.name AS loc FROM bookings k JOIN locations l ON l.id = k.location_id
-        WHERE k.box_id = ? AND k.status = 'confirmed' AND k.returned_at IS NULL
-          AND (k.collected_at IS NOT NULL OR k.start_date <= ?) AND k.start_date <= ? ORDER BY k.start_date DESC LIMIT 1`
-    ).bind(b.id, today, today).first();
-    const next = await db.prepare(
-      `SELECT k.ref, k.start_date, k.end_date, k.location_id, l.name AS loc FROM bookings k JOIN locations l ON l.id = k.location_id
-        WHERE k.box_id = ? AND k.status = 'confirmed' AND k.start_date > ? ORDER BY k.start_date LIMIT 1`
-    ).bind(b.id, today).first();
-    const now = out
-      ? `<strong>Out on hire</strong> (${e(out.ref)}), back ${short(out.end_date)} to ${e(out.loc)}${out.end_date < today ? ' <strong style="color:#a1281b">late</strong>' : ''}`
-      : `At ${e(b.location_name)}`;
-    let nextText = 'No upcoming booking';
-    if (next) {
-      nextText = `${e(next.ref)} collects ${short(next.start_date)} at ${e(next.loc)}`;
-      if (next.location_id !== b.location_id) {
-        // Suggest the latest day you can do (Settings) between the box being free and the next collection,
-        // when the destination is open (lockers: any of your days).
-        const dest = locs.find((l) => l.id === next.location_id);
-        const freeFrom = out && out.end_date > today ? out.end_date : today;
-        let when = null;
-        for (let d = addDays(next.start_date, -1); d >= freeFrom; d = addDays(d, -1)) {   // by the day before
-          const wd = new Date(d + 'T00:00:00Z').getUTCDay();
-          if (r.myDays.includes(wd) && (dest.kind === 'locker' || openDays(dest).includes(wd))) { when = d; break; }
-        }
-        nextText += ` <strong style="color:#a1281b">⚠ needs moving to ${e(next.loc)}</strong>` +
-          (when ? `<br><small>Move it on ${short(when)} at the latest (one of your days)</small>`
-                : `<br><small style="color:#a1281b">None of your days fit between ${short(freeFrom)} and ${short(next.start_date)}: arrange it by hand</small>`);
+    const [out, next] = await Promise.all([
+      db.prepare(`SELECT k.ref, k.end_date, k.collected_at, k.dropped_off_at, l.name AS loc FROM bookings k JOIN locations l ON l.id = k.location_id
+          WHERE k.box_id = ? AND k.status = 'confirmed' AND k.returned_at IS NULL
+            AND (k.collected_at IS NOT NULL OR k.start_date <= ?) ORDER BY k.start_date DESC LIMIT 1`).bind(b.id, today).first(),
+      db.prepare(`SELECT k.ref, k.start_date, k.end_date, k.location_id, l.name AS loc FROM bookings k JOIN locations l ON l.id = k.location_id
+          WHERE k.box_id = ? AND k.status = 'confirmed' AND k.start_date > ? ORDER BY k.start_date LIMIT 1`).bind(b.id, today).first(),
+    ]);
+    const status = !b.active ? 'off' : !out ? 'in' : out.dropped_off_at ? 'check' : 'hire';
+    let move = null;
+    if (b.active && next && next.location_id !== b.location_id) {
+      const dest = locs.find((l) => l.id === next.location_id);
+      const freeFrom = out && out.end_date > today ? out.end_date : today;
+      let by = null;
+      for (let d = addDays(next.start_date, -1); d >= freeFrom; d = addDays(d, -1)) {   // by the day before
+        const wd = new Date(d + 'T00:00:00Z').getUTCDay();
+        if (r.myDays.includes(wd) && (dest.kind === 'locker' || openDays(dest).includes(wd))) { by = d; break; }
       }
+      move = { to: dest, by, freeFrom, ref: next.ref, collect: next.start_date };
     }
-    rows.push(`<tr${out ? ' class="out"' : ''}><td>${e(b.label)}<br><small>${e(BOX_TYPES[b.type])}</small></td><td>${now}</td><td>${nextText}</td></tr>`);
+    states.push({ b, out, next, status, move });
   }
-  return `<table><tr><th>Box</th><th>Right now</th><th>Next</th></tr>${rows.join('') || '<tr><td colspan="3" class="empty">No boxes yet. Add them under Boxes &amp; places.</td></tr>'}</table>`;
+  return { states, locs };
+}
+
+const STOCK_STATUS = {
+  in: ['Ready', 'confirmed'], hire: ['Out on hire', 'pending'], check: ['Dropped off: check it', 'pending'], off: ['Switched off', 'cancelled'],
+};
+function nowText(s, today) {
+  const { b, out, status } = s;
+  if (status === 'off') return `Switched off (kept at ${e(b.location_name)})`;
+  if (status === 'check') return `Dropped off at ${e(out.loc)} (${e(out.ref)}), waiting for a check`;
+  if (status === 'hire') return `With a customer (${e(out.ref)}), back ${short(out.end_date)} to ${e(out.loc)}${out.end_date < today ? ' <strong style="color:#a1281b">late</strong>' : ''}`;
+  return `At ${e(b.location_name)}`;
+}
+function moveText(m) {
+  return `<strong style="color:#a1281b">⚠ needs moving to ${e(m.to.name)}</strong>` +
+    (m.by ? `<br><small>Move it by ${short(m.by)} (one of your days)</small>`
+          : `<br><small style="color:#a1281b">None of your days fit between ${short(m.freeFrom)} and ${short(m.collect)}: arrange it by hand</small>`);
+}
+
+async function whereTable(env, today) {
+  const { states } = await boxStates(env, today);
+  const rows = states.filter((s) => s.b.active).map((s) => `<tr${s.out ? ' class="out"' : ''}><td>${e(s.b.label)}<br><small>${e(BOX_TYPES[s.b.type])}</small></td>
+    <td>${nowText(s, today)}</td><td>${s.next ? `${e(s.next.ref)} collects ${short(s.next.start_date)} at ${e(s.next.loc)}` : 'No upcoming booking'}${s.move ? ' ' + moveText(s.move) : ''}</td></tr>`);
+  return `<table><tr><th>Box</th><th>Right now</th><th>Next</th></tr>${rows.join('') || '<tr><td colspan="3" class="empty">No boxes yet. Add them under Stock.</td></tr>'}</table>`;
+}
+
+// ---------- Stock: every box, totals, moves to do, move history ----------
+async function stock(env) {
+  const db = env.DB, today = todayUK();
+  const { states, locs } = await boxStates(env, today);
+  const { results: history } = await db.prepare(
+    `SELECT m.*, b.label, f.name AS from_name, t.name AS to_name FROM box_moves m JOIN boxes b ON b.id = m.box_id
+       LEFT JOIN locations f ON f.id = m.from_location_id JOIN locations t ON t.id = m.to_location_id ORDER BY m.at DESC, m.id DESC LIMIT 40`).all();
+  const types = Object.keys(BOX_TYPES);
+  const active = states.filter((s) => s.b.active);
+  const locOptions = (current) => locs.filter((l) => l.active).map((l) =>
+    `<option value="${l.id}"${l.id === current ? ' selected' : ''}>${e(l.name)}</option>`).join('');
+  const moveForm = (s, label = 'Move') => `<form method="post" action="/admin/box/move" class="inline"><input type="hidden" name="id" value="${s.b.id}">
+    <input type="hidden" name="back" value="stock"><select name="location_id">${locOptions(s.move ? s.move.to.id : s.b.location_id)}</select><button>${label}</button></form>`;
+
+  // Totals: where boxes are kept (home), by type, plus how many are out right now
+  const count = (fn) => active.filter(fn).length;
+  const totalRows = locs.filter((l) => l.active || active.some((s) => s.b.location_id === l.id)).map((l) =>
+    `<tr><td>${e(l.name)} <small>(${l.kind === 'locker' ? 'self-storage' : 'shop'})</small></td>
+      ${types.map((t) => `<td>${count((s) => s.b.location_id === l.id && s.b.type === t) || '–'}</td>`).join('')}
+      <td><strong>${count((s) => s.b.location_id === l.id)}</strong></td>
+      <td>${count((s) => s.b.location_id === l.id && s.status === 'in')}</td></tr>`).join('');
+
+  const todo = active.filter((s) => s.move).sort((x, y) => (x.move.by || x.move.collect).localeCompare(y.move.by || y.move.collect));
+  const recent = (id) => history.filter((h) => h.box_id === id).slice(0, 3)
+    .map((h) => `<small>${short(h.at.slice(0, 10))}: ${h.from_name ? `${e(h.from_name)} → ` : ''}${e(h.to_name)}${h.note ? ` (${e(h.note)})` : ''}</small>`).join('<br>');
+
+  return `<h1>Stock</h1>
+  <div class="cards">
+    <div class="card">Boxes in use<b>${active.length}</b></div>
+    ${types.map((t) => `<div class="card">${e(BOX_TYPES[t])}<b>${count((s) => s.b.type === t)}</b></div>`).join('')}
+    <div class="card">Ready now<b>${count((s) => s.status === 'in')}</b></div>
+    <div class="card">With customers<b>${count((s) => s.status === 'hire' || s.status === 'check')}</b></div>
+    <div class="card">Moves to do<b style="${todo.length ? 'color:#a1281b' : ''}">${todo.length}</b></div>
+  </div>
+
+  <h2>Moves to do</h2>
+  <small>A booking collects from a different place than where its box is kept. Do the move by the date shown, then press "Done".</small>
+  ${todo.length ? `<table><tr><th>Do by</th><th>Box</th><th>From → to</th><th>Why</th><th></th></tr>${todo.map((s) => `<tr>
+      <td><strong>${s.move.by ? short(s.move.by) : '<span style="color:#a1281b">No day fits</span>'}</strong></td>
+      <td>${e(s.b.label)}<br><small>${e(BOX_TYPES[s.b.type])}</small></td>
+      <td>${s.status === 'in' ? e(s.b.location_name) : nowText(s, today)} → <strong>${e(s.move.to.name)}</strong></td>
+      <td>${e(s.move.ref)} collects ${short(s.move.collect)}${s.move.by ? '' : `<br><small>None of your days fit between ${short(s.move.freeFrom)} and ${short(s.move.collect)}</small>`}</td>
+      <td><form method="post" action="/admin/box/move" class="inline"><input type="hidden" name="id" value="${s.b.id}"><input type="hidden" name="back" value="stock">
+        <input type="hidden" name="location_id" value="${s.move.to.id}"><input type="hidden" name="note" value="For ${e(s.move.ref)}"><button class="dark">Done: moved</button></form></td></tr>`).join('')}</table>`
+    : '<div class="empty">Nothing to move.</div>'}
+
+  <h2>Totals by place</h2>
+  <small>Where each box is kept between hires. Customers can book a box at the place it's kept.</small>
+  <table><tr><th>Place</th>${types.map((t) => `<th>${e(BOX_TYPES[t])}</th>`).join('')}<th>Total</th><th>Ready now</th></tr>${totalRows}
+    <tr><td><strong>All places</strong></td>${types.map((t) => `<td><strong>${count((s) => s.b.type === t)}</strong></td>`).join('')}<td><strong>${active.length}</strong></td><td><strong>${count((s) => s.status === 'in')}</strong></td></tr></table>
+
+  <h2>Every box</h2>
+  <table><tr><th>Box</th><th>Status</th><th>Where it is now</th><th>Next booking</th><th>Move to</th><th>Recent moves</th></tr>
+  ${states.map((s) => `<tr${s.b.active ? '' : ' class="past"'}><td><strong>${e(s.b.label)}</strong><br><small>${e(BOX_TYPES[s.b.type])}</small></td>
+    <td><span class="pill ${STOCK_STATUS[s.status][1]}">${STOCK_STATUS[s.status][0]}</span></td>
+    <td>${nowText(s, today)}</td>
+    <td>${s.next ? `${e(s.next.ref)}<br><small>${short(s.next.start_date)} → ${short(s.next.end_date)} at ${e(s.next.loc)}</small>${s.move ? '<br>' + moveText(s.move) : ''}` : '<small>None</small>'}</td>
+    <td>${moveForm(s)}</td><td>${recent(s.b.id) || '<small>–</small>'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No boxes yet.</td></tr>'}
+  </table>
+
+  <h2>Add a box</h2>
+  <small>For new boxes you buy. Each gets its own NFC tag link (under Boxes &amp; places) and can be booked at its starting place straight away.</small>
+  <form method="post" action="/admin/box" class="add"><input type="hidden" name="back" value="stock"><input name="label" placeholder="Name, e.g. Box 6 (AirTag 6)" required>
+   <select name="type">${types.map((t) => `<option value="${t}">${e(BOX_TYPES[t])}</option>`).join('')}</select>
+   <select name="location_id" required>${locOptions(null)}</select><button class="dark">Add box</button></form>
+
+  <h2>Move history</h2>
+  ${history.length ? `<table><tr><th>When</th><th>Box</th><th>From</th><th>To</th><th>Note</th></tr>${history.map((h) =>
+    `<tr><td>${short(h.at.slice(0, 10))} <small>${h.at.slice(11, 16)}</small></td><td>${e(h.label)}</td><td>${e(h.from_name || '–')}</td><td>${e(h.to_name)}</td><td><small>${e(h.note || '')}</small></td></tr>`).join('')}</table>`
+    : '<div class="empty">No moves yet.</div>'}`;
 }
 
 // ---------- Calendar (six weeks, one row per box) ----------

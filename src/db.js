@@ -92,6 +92,12 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS tap_attempts (
      who TEXT NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`,
   `CREATE INDEX IF NOT EXISTS tap_attempts_at ON tap_attempts (at)`,
+
+  // Every time a box is added or moved between collection points
+  `CREATE TABLE IF NOT EXISTS box_moves (
+     id INTEGER PRIMARY KEY AUTOINCREMENT, box_id INTEGER NOT NULL, from_location_id INTEGER,
+     to_location_id INTEGER NOT NULL, note TEXT, at TEXT NOT NULL DEFAULT (datetime('now')))`,
+  `CREATE INDEX IF NOT EXISTS box_moves_box ON box_moves (box_id)`,
 ];
 
 // Columns added after the first version. Adding a column that already
