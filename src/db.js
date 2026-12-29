@@ -58,6 +58,27 @@ const SCHEMA = [
      reason TEXT NOT NULL,
      stripe_payment_intent_id TEXT,
      status TEXT NOT NULL)`,
+
+  // Dates when nobody can collect or return (holidays, shop closures).
+  // location_id empty = applies to every collection point.
+  `CREATE TABLE IF NOT EXISTS blocked_periods (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     start_date TEXT NOT NULL,                    -- first blocked day, YYYY-MM-DD
+     end_date TEXT NOT NULL,                      -- last blocked day, YYYY-MM-DD
+     location_id INTEGER REFERENCES locations(id),
+     reason TEXT)`,
+
+  // Settings Hugo can change in /admin, e.g. my_days = '1,4,5' (days he can move boxes)
+  `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+];
+
+// Columns added after the first version. Adding a column that already
+// exists fails harmlessly, so each one is tried on its own.
+const ADDED_COLUMNS = [
+  `ALTER TABLE bookings ADD COLUMN collected_at TEXT`,
+  `ALTER TABLE bookings ADD COLUMN returned_at TEXT`,
+  // Days a collection point is open, e.g. '1,4,5' = Mon, Thu, Fri. Empty = default for its kind.
+  `ALTER TABLE locations ADD COLUMN open_days TEXT`,
 ];
 
 let ready = false;
@@ -65,5 +86,8 @@ let ready = false;
 export async function ensureSchema(db) {
   if (ready) return;
   await db.batch(SCHEMA.map((sql) => db.prepare(sql)));
+  for (const sql of ADDED_COLUMNS) {
+    try { await db.prepare(sql).run(); } catch { /* already there */ }
+  }
   ready = true;
 }

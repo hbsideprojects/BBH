@@ -4,7 +4,7 @@
  * How a booking flows:
  *  1. The booking page asks /api/booking-options for locations and rules.
  *  2. As the customer picks a box type, hire length and date, the page asks
- *     /api/availability which collection points have a free box.
+ *     /api/calendar which days have a free box at the chosen collection point.
  *  3. On "Continue to payment", /api/checkout reserves one specific box for
  *     35 minutes (status "pending") and sends the customer to Stripe.
  *     Stripe takes the hire fee and saves the card for any damage charge.
@@ -19,13 +19,56 @@ export const HIRES = { 7: 9900, 10: 13500 };               // days -> price in p
 export const BOX_TYPES = { 'road-gravel': 'Road & Gravel', 'tt-aero': 'TT & Triathlon' };
 const PENDING_MINUTES = 35;                                 // Stripe checkout lasts 30
 
-function rules(env) {
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+// Default open days for a new collection point (0=Sun 1=Mon … 6=Sat).
+// Self-storage lockers: Hugo moves those boxes himself and can't do
+// Tuesdays or Wednesdays. Bike shops: set each shop's real days in /admin.
+export const DEFAULT_OPEN_DAYS = { locker: [1, 4, 5], shop: [1, 2, 3, 4, 5, 6] };
+
+export async function getRules(env) {
+  let mine = null;
+  try {
+    mine = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'my_days'`).first();
+  } catch { /* settings table not there yet */ }
   return {
-    pickupDays: String(env.PICKUP_DAYS || '2,4').split(',').map(Number), // 0=Sun … 2=Tue, 4=Thu
+    myDays: parseDays(mine?.value ?? '1,4,5'),              // days Hugo can move boxes
     turnaroundDays: Number(env.TURNAROUND_DAYS ?? 1),       // days to check & clean between hires
     minNoticeDays: Number(env.MIN_NOTICE_DAYS ?? 1),        // earliest collection = today + this
     maxAheadDays: 365,
   };
+}
+
+export function parseDays(text) {
+  return [...new Set(String(text ?? '').split(',').filter((x) => x !== '').map(Number))]
+    .filter((n) => n >= 0 && n <= 6).sort();
+}
+/** The days a collection point is open for collections and returns. */
+export function openDays(loc) {
+  const days = parseDays(loc?.open_days);
+  return days.length ? days : DEFAULT_OPEN_DAYS[loc?.kind] || DEFAULT_OPEN_DAYS.shop;
+}
+
+/** "Mondays, Thursdays and Fridays" (week starting Monday) */
+export function dayList(days) {
+  const names = [...days].sort((x, y) => ((x + 6) % 7) - ((y + 6) % 7)).map((d) => WEEKDAYS[d] + 's');
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0] || 'no days';
+}
+
+const weekday = (ymd) => new Date(ymd + 'T00:00:00Z').getUTCDay();
+
+/**
+ * Return day for a hire. A 7-day hire collected on Monday the 11th is due
+ * back on Monday the 18th (7 full days away; Booqable counted the
+ * collection day as day 1). If that day is closed or blocked at the
+ * collection point, it moves to the next open day at no extra charge,
+ * e.g. a 10-day hire from Thursday is due Sunday, so it comes back Monday.
+ */
+export function returnDate(start, days, loc, periods = []) {
+  const open = openDays(loc);
+  let d = addDays(start, days);
+  for (let i = 0; i < 14 && (!open.includes(weekday(d)) || blockedOn(periods, loc?.id, d)); i++) d = addDays(d, 1);
+  return d;
 }
 
 // ---------- Dates (all in UK time, as YYYY-MM-DD text) ----------
@@ -49,17 +92,32 @@ export function prettyDate(ymd) {
 export const pounds = (p) => '£' + (p / 100).toFixed(2);
 
 /** Checks a requested hire. Returns an error message, or null if it's fine. */
-function checkRequest(env, { type, days, start }) {
-  const r = rules(env);
+function checkRequest(r, { type, days, start }, loc) {
   if (!BOX_TYPES[type]) return 'Please choose a box type.';
   if (!HIRES[days]) return 'Please choose a 7 or 10-day hire.';
+  if (!loc) return 'Please choose a collection point.';
   if (!isDate(start)) return 'Please choose a collection date.';
   const today = todayUK();
   if (start < addDays(today, r.minNoticeDays)) return 'That date is too soon. Please choose a later collection date.';
   if (start > addDays(today, r.maxAheadDays)) return 'Bookings open up to a year ahead.';
-  const weekday = new Date(start + 'T00:00:00Z').getUTCDay();
-  if (!r.pickupDays.includes(weekday)) return 'Collections are on Tuesdays and Thursdays. Please pick one of those days.';
+  if (!openDays(loc).includes(weekday(start))) return `${loc.name} is open for collections on ${dayList(openDays(loc))}. Please pick one of those days.`;
   return null;
+}
+
+async function getLocation(env, id) {
+  return id ? env.DB.prepare(`SELECT * FROM locations WHERE id = ? AND active = 1`).bind(id).first() : null;
+}
+
+/** Blocked periods (holidays, closures) that cover any day from..to. */
+export async function blockedPeriods(env, from, to) {
+  const { results } = await env.DB.prepare(
+    `SELECT start_date, end_date, location_id FROM blocked_periods WHERE end_date >= ? AND start_date <= ?`
+  ).bind(from, to).all();
+  return results;
+}
+/** True if this day is blocked at this location (or everywhere). */
+function blockedOn(periods, locationId, d) {
+  return periods.some((p) => (p.location_id == null || p.location_id === locationId) && d >= p.start_date && d <= p.end_date);
 }
 
 /**
@@ -67,7 +125,7 @@ function checkRequest(env, { type, days, start }) {
  * A booking blocks its box from collection day until return day plus the
  * turnaround days. Unpaid checkouts only block for 35 minutes.
  */
-const BUSY = `EXISTS (
+export const BUSY = `EXISTS (
   SELECT 1 FROM bookings k
   WHERE k.box_id = b.id
     AND (k.status = 'confirmed'
@@ -81,34 +139,62 @@ const BUSY = `EXISTS (
 export async function bookingOptions(env) {
   await ensureSchema(env.DB);
   const { results } = await env.DB.prepare(
-    `SELECT id, name, city, kind, address FROM locations WHERE active = 1 ORDER BY city, name`
+    `SELECT id, name, city, kind, address, open_days FROM locations WHERE active = 1 ORDER BY city, name`
   ).all();
-  const r = rules(env);
+  const r = await getRules(env);
   return json({
-    locations: results,
+    locations: results.map(({ open_days, ...l }) => ({ ...l, openDays: openDays({ ...l, open_days }), openDayNames: dayList(openDays({ ...l, open_days })) })),
     hires: Object.entries(HIRES).map(([days, pence]) => ({ days: Number(days), pence })),
     boxTypes: Object.entries(BOX_TYPES).map(([id, name]) => ({ id, name })),
-    pickupDays: r.pickupDays,
     earliest: addDays(todayUK(), r.minNoticeDays),
     latest: addDays(todayUK(), r.maxAheadDays),
   });
 }
 
-export async function availability(request, env) {
+/**
+ * Availability calendar for one box type, hire length and collection point.
+ * Returns how many boxes are free on each possible collection day from
+ * `from` for about two months, so the booking page can colour the days.
+ */
+export async function calendar(request, env) {
   await ensureSchema(env.DB);
   const q = new URL(request.url).searchParams;
-  const req = { type: q.get('type'), days: Number(q.get('days')), start: q.get('start') };
-  const problem = checkRequest(env, req);
-  if (problem) return json({ error: problem }, 400);
+  const type = q.get('type'), days = Number(q.get('days')), locationId = Number(q.get('location_id'));
+  if (!BOX_TYPES[type] || !HIRES[days] || !locationId) return json({ error: 'Choose a box, hire length and collection point.' }, 400);
+  const loc = await getLocation(env, locationId);
+  if (!loc) return json({ error: 'That collection point isn\'t available.' }, 400);
+  const r = await getRules(env);
+  const open = openDays(loc);
+  const today = todayUK();
+  const earliest = addDays(today, r.minNoticeDays), latest = addDays(today, r.maxAheadDays);
+  let from = isDate(q.get('from') || '') ? q.get('from') : earliest;
+  if (from < today) from = today;
+  const to = addDays(from, 70);
 
-  const end = addDays(req.start, req.days);
-  const { results } = await env.DB.prepare(
-    `SELECT b.location_id, COUNT(*) AS free
-       FROM boxes b JOIN locations l ON l.id = b.location_id
-      WHERE b.active = 1 AND l.active = 1 AND b.type = ?4 AND NOT ${BUSY}
-      GROUP BY b.location_id`
-  ).bind(req.start, end, rules(env).turnaroundDays, req.type).all();
-  return json({ start: req.start, end, locations: results });
+  const { results: boxes } = await env.DB.prepare(
+    `SELECT b.id FROM boxes b JOIN locations l ON l.id = b.location_id
+      WHERE b.active = 1 AND l.active = 1 AND b.type = ? AND b.location_id = ?`
+  ).bind(type, locationId).all();
+  const { results: taken } = boxes.length ? await env.DB.prepare(
+    `SELECT box_id, start_date, end_date FROM bookings
+      WHERE box_id IN (${boxes.map(() => '?').join(',')})
+        AND (status = 'confirmed' OR (status = 'pending' AND created_at > datetime('now', '-${PENDING_MINUTES} minutes')))
+        AND end_date >= date(?, '-30 days') AND start_date <= date(?, '+30 days')`
+  ).bind(...boxes.map((b) => b.id), from, to).all() : { results: [] };
+  const periods = await blockedPeriods(env, from, addDays(to, days + 14));
+
+  const dates = {}, returns = {};
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    if (d < earliest || d > latest || !open.includes(weekday(d))) continue;
+    if (blockedOn(periods, locationId, d)) { dates[d] = 0; continue; }
+    const end = returnDate(d, days, loc, periods);
+    returns[d] = end;
+    // Same rule as BUSY below: a hire blocks its box until return day + turnaround
+    const t = r.turnaroundDays;
+    dates[d] = boxes.filter((b) => !taken.some((k) => k.box_id === b.id &&
+      k.start_date < addDays(end, t) && addDays(k.end_date, t) > d)).length;
+  }
+  return json({ from, to, earliest, latest, days, dates, returns, openDayNames: dayList(open) });
 }
 
 export async function checkout(request, env) {
@@ -123,14 +209,19 @@ export async function checkout(request, env) {
     email: String(body.email || '').trim().slice(0, 200),
     phone: String(body.phone || '').trim().slice(0, 50),
   };
-  const problem = checkRequest(env, req);
+  const r = await getRules(env);
+  const loc = await getLocation(env, req.locationId);
+  const problem = checkRequest(r, req, loc);
   if (problem) return json({ error: problem }, 400);
-  if (!req.locationId) return json({ error: 'Please choose a collection point.' }, 400);
   if (!req.name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(req.email)) return json({ error: 'Please enter your name and a valid email.' }, 400);
   if (body.terms !== true) return json({ error: 'Please agree to the Terms & Conditions.' }, 400);
 
-  const end = addDays(req.start, req.days);
-  const price = HIRES[req.days];
+  const periods = await blockedPeriods(env, req.start, addDays(req.start, req.days + 14));
+  const end = returnDate(req.start, req.days, loc, periods);
+  if (blockedOn(periods, loc.id, req.start)) {
+    return json({ error: 'Sorry, collections or returns aren\'t possible on those dates. Please choose another date.' }, 409);
+  }
+  const price = HIRES[req.days];   // price always comes from the hire length, never from the browser
   const ref = makeRef();
 
   // Reserve one free box in a single step, so two people can't get the same box.
@@ -141,7 +232,7 @@ export async function checkout(request, env) {
       WHERE b.active = 1 AND l.active = 1 AND b.type = ?4 AND b.location_id = ?11 AND NOT ${BUSY}
       LIMIT 1
      RETURNING id`
-  ).bind(req.start, end, rules(env).turnaroundDays, req.type, ref, req.days, price,
+  ).bind(req.start, end, r.turnaroundDays, req.type, ref, req.days, price,
          req.name, req.email, req.phone, req.locationId).first();
 
   if (!reserved) {

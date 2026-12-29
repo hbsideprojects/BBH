@@ -12,7 +12,7 @@
  *  5. Everything else: serve the page from the /public folder.
  */
 import { handleEnquiry } from './enquiry.js';
-import { bookingOptions, availability, checkout, bookingStatus, stripeWebhook, json } from './booking.js';
+import { bookingOptions, calendar, checkout, bookingStatus, stripeWebhook, json } from './booking.js';
 import { handleAdmin } from './admin.js';
 
 const SITE = 'https://bikeboxhire.io';
@@ -46,7 +46,7 @@ export default {
       switch (route) {
         case 'POST /api/enquiry': return await handleEnquiry(request, env);
         case 'GET /api/booking-options': return await bookingOptions(env);
-        case 'GET /api/availability': return await availability(request, env);
+        case 'GET /api/calendar': return await calendar(request, env);
         case 'POST /api/checkout': return await checkout(request, env);
         case 'GET /api/booking': return await bookingStatus(request, env);
         case 'POST /api/stripe-webhook': return await stripeWebhook(request, env);

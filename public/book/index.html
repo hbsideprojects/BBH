@@ -34,15 +34,41 @@
 </header>
 
 <main>
-<section class="section">
-  <div class="container narrow">
+<section class="section book">
+  <div class="inner">
     <h1 class="script center">Hire a bike box today</h1>
     <div class="form-status error center" id="cancelNote" hidden>Payment cancelled. Your box hasn't been booked, so you can try again below.</div>
 
     <form class="form booking" id="bookingForm" novalidate>
       <fieldset>
         <legend>1. Choose your box</legend>
-        <div class="choices" id="typeChoices"></div>
+        <div class="products" id="typeChoices">
+          <label class="product">
+            <input type="radio" name="type" value="road-gravel">
+            <span class="product__card">
+              <span class="product__gallery" data-gallery>
+                <img src="/img/photos/box-road.webp" alt="Road and gravel hard-shell bike box" width="900" height="900">
+                <img src="/img/photos/box-road-room.webp" alt="Road and gravel bike box, side view" width="900" height="1200" hidden>
+                <img src="/img/photos/athlete-box.webp" alt="Athlete with a road bike box" width="900" height="900" hidden>
+              </span>
+              <span class="product__thumbs" aria-hidden="true"></span>
+              <strong>Bike Box - Road &amp; Gravel Bikes</strong>
+              <small>For road and gravel bikes</small>
+            </span>
+          </label>
+          <label class="product">
+            <input type="radio" name="type" value="tt-aero">
+            <span class="product__card">
+              <span class="product__gallery" data-gallery>
+                <img src="/img/photos/box-tt.webp" alt="TT and triathlon hard-shell bike box" width="900" height="1130">
+                <img src="/img/photos/boxes-tt-pair.webp" alt="Two TT and triathlon bike boxes" width="900" height="1129" hidden>
+              </span>
+              <span class="product__thumbs" aria-hidden="true"></span>
+              <strong>Bike Box - TT &amp; Triathlon Bikes</strong>
+              <small>For TT/aero, MTB and electric bikes</small>
+            </span>
+          </label>
+        </div>
       </fieldset>
 
       <fieldset>
@@ -51,17 +77,27 @@
       </fieldset>
 
       <fieldset>
-        <legend>3. Collection day</legend>
-        <div class="field">
-          <label for="start">Collections are on Tuesdays and Thursdays</label>
-          <input type="date" id="start" name="start" required>
-        </div>
-        <p class="hint" id="returnHint"></p>
+        <legend>3. Where will you collect it?</legend>
+        <p class="hint">Return it to the same place.</p>
+        <div id="locationChoices"><p class="hint">Loading collection points…</p></div>
       </fieldset>
 
       <fieldset>
-        <legend>4. Collection point</legend>
-        <div class="choices" id="locationChoices"><p class="hint">Choose a box, hire length and date to see where it's available.</p></div>
+        <legend>4. Collection day</legend>
+        <p class="hint" id="dayRule">Choose a box, hire length and collection point to see which days are free.</p>
+        <div class="cal" id="calendar" hidden>
+          <div class="cal__nav">
+            <button type="button" class="cal__btn" id="calPrev" aria-label="Earlier months">&larr;</button>
+            <button type="button" class="cal__btn" id="calNext" aria-label="Later months">&rarr;</button>
+          </div>
+          <div class="cal__months" id="calMonths"></div>
+          <div class="cal__legend">
+            <span><i class="dot dot--free"></i>Available</span>
+            <span><i class="dot dot--sel"></i>Your hire</span>
+            <span><i class="dot"></i>Not available</span>
+          </div>
+        </div>
+        <input type="hidden" id="start" name="start">
       </fieldset>
 
       <fieldset>

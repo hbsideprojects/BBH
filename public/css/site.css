@@ -315,6 +315,43 @@ h1.script, h2.script, .heading { font-family: var(--script); font-weight: 400; f
 .summary strong { font-size: 20px; }
 .details-list { text-align: left; display: inline-block; margin: 16px 0; }
 
+/* ---------- Booking page: box cards, calendar ---------- */
+.book .booking { max-width: 820px; margin: 0 auto; }
+.products { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.product { position: relative; display: block; cursor: pointer; }
+.product > input { position: absolute; opacity: 0; }
+.product__card { display: flex; flex-direction: column; gap: 6px; height: 100%; background: var(--white); border: 2px solid var(--line); padding: 12px; }
+.product > input:checked + .product__card { border-color: var(--black); box-shadow: 0 0 0 2px var(--black); }
+.product > input:focus-visible + .product__card { outline: 3px solid var(--yellow); }
+.product__gallery { display: block; aspect-ratio: 1 / 1; background: #eee; overflow: hidden; }
+.product__gallery img { width: 100%; height: 100%; object-fit: cover; }
+.product__thumbs { display: flex; gap: 6px; margin: 4px 0 6px; }
+.thumb { width: 46px; height: 46px; border: 1px solid var(--line); background: #eee center / cover no-repeat; cursor: pointer; padding: 0; }
+.thumb.is-on { border: 2px solid var(--black); }
+.product__card small { color: var(--ink-soft); }
+.group-label { font-weight: 600; margin: 14px 0 8px; }
+.cal { background: var(--white); border: 1px solid var(--line); padding: 16px; position: relative; }
+.cal__nav { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; pointer-events: none; }
+.cal__btn { pointer-events: auto; background: none; border: 1px solid var(--line); width: 34px; height: 34px; cursor: pointer; font-size: 16px; }
+.cal__btn[disabled] { opacity: .3; cursor: default; }
+.cal__months { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.cal__title { text-align: center; font-weight: 600; margin: 4px 0 12px; }
+.cal__grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.cal__dow { font-size: 11px; text-transform: uppercase; color: var(--ink-soft); padding-bottom: 4px; }
+.cal__day { display: flex; align-items: center; justify-content: center; aspect-ratio: 1 / 1; border-radius: 50%; font-size: 14px; color: #b9b2ad; text-decoration: line-through; border: 0; background: none; font-family: inherit; }
+.cal__day.is-free { background: #cfe3d3; color: var(--ink); text-decoration: none; cursor: pointer; font-weight: 500; }
+.cal__day.is-free:hover { outline: 2px solid var(--black); }
+.cal__day.is-in { background: var(--yellow); color: var(--ink); text-decoration: none; border-radius: 4px; }
+.cal__day.is-end { background: var(--black); color: var(--white); text-decoration: none; }
+.cal__legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; margin-top: 14px; color: var(--ink-soft); }
+.dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line); vertical-align: -2px; margin-right: 6px; }
+.dot--free { background: #cfe3d3; border-color: #cfe3d3; }
+.dot--sel { background: var(--black); border-color: var(--black); }
+@media (max-width: 820px) {
+  .products, .cal__months { grid-template-columns: 1fr; }
+  .cal { padding-top: 54px; }
+}
+
 /* ---------- Phones and small tablets ---------- */
 @media (max-width: 820px) {
   .nav-toggle { display: block; }

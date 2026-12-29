@@ -13,11 +13,13 @@
   (fits TT/aero, MTB, and electric bikes).
 - Hard-shell construction with a built-in GPS tracker, packing foam, and
   disc brake protection included with every hire.
-- Pricing: 7-day hire £99, 10-day hire £135. Refundable £200 damage
-  deposit held on card, released within 5–7 business days on clean return.
+- Pricing: 7-day hire £99, 10-day hire £135. £200 damage deposit: no money
+  is taken; the card is saved with Stripe and only charged for damage or a
+  late return.
 - Collection and return via partner bike shops in Edinburgh and Glasgow,
-  or trusted locker locations in Edinburgh. Pickup available Tuesdays and
-  Thursdays.
+  or trusted locker locations in Edinburgh. Collection and return on the
+  days each collection point is open, shown when booking. If a return day
+  falls on a closed day, it moves to the next open day free.
 - Contact: hello@bikeboxhire.io
 
 ## Pages

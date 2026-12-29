@@ -28,7 +28,6 @@
     "NOTIFY_TO": "hello@bikeboxhire.io",
     "MAIL_FROM": "website@bikeboxhire.io",
     // Booking rules
-    "PICKUP_DAYS": "2,4",        // collection days: 0=Sun 1=Mon 2=Tue 3=Wed 4=Thu 5=Fri 6=Sat
     "TURNAROUND_DAYS": "1",      // days between a return and the next collection
     "MIN_NOTICE_DAYS": "1",      // earliest collection = today + this
     "SHOP_COMMISSION": "0.25"    // bike shop commission shown on the admin page
