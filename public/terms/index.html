@@ -17,7 +17,7 @@
 <meta name="twitter:description" content="BikeBoxHire.io Terms & Conditions and Privacy Policy.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&family=Rubik+Dirt&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <link rel="icon" href="/img/logo.png">
 <style>
@@ -164,7 +164,7 @@
 <body>
 <!-- ===== Site header (same on every page) ===== -->
 <header class="site-header">
-  <a class="site-header__logo" href="/"><img src="/img/logo.png" alt="BikeBoxHire.io home"></a>
+  <a class="site-header__home" href="/" aria-label="BikeBoxHire.io home">BIKEBOXHIRE<span class="dot">.</span>IO</a>
   <button class="nav-toggle" aria-expanded="false" aria-controls="siteNav">Menu</button>
   <nav class="site-nav" id="siteNav">
     <a href="/how-it-works/">How it works</a>
@@ -380,9 +380,11 @@
 
 <!-- ===== Site footer (same on every page) ===== -->
 <footer class="bbh-footer">
-  <div class="bbh-footer__band"><img src="/img/bbh-footer-tarmac.png" alt=""></div>
+  <div class="bbh-footer__band">
+    <img src="/img/photos/footer-road.webp" alt="" loading="lazy" width="2000" height="802">
+    <p class="wordmark">BIKEBOXHIRE<span class="dot">.</span>IO</p>
+  </div>
   <div class="bbh-footer__links">
-    <img class="bbh-footer__star" src="/img/bbh-star-left.png" alt="">
     <div class="bbh-footer__columns">
       <div class="bbh-footer__col">
         <h4>Bike Box Hire</h4>
@@ -401,13 +403,12 @@
         <ul>
           <li><a href="/about/">About</a></li>
           <li><a href="/contact/">Contact</a></li>
-          <li><a href="/terms/">Terms and Conditions</a></li>
+          <li><a href="/terms/">Terms</a></li>
         </ul>
       </div>
     </div>
-    <img class="bbh-footer__star" src="/img/bbh-star-right.png" alt="">
   </div>
-  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved.</div>
+  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved</div>
 </footer>
 <script>
   // Mobile menu toggle

@@ -13,14 +13,14 @@
 <meta property="og:url" content="https://bikeboxhire.io/about/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&family=Rubik+Dirt&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <link rel="icon" href="/img/logo.png">
 </head>
 <body>
 <!-- ===== Site header (same on every page) ===== -->
 <header class="site-header">
-  <a class="site-header__logo" href="/"><img src="/img/logo.png" alt="BikeBoxHire.io home"></a>
+  <a class="site-header__home" href="/" aria-label="BikeBoxHire.io home">BIKEBOXHIRE<span class="dot">.</span>IO</a>
   <button class="nav-toggle" aria-expanded="false" aria-controls="siteNav">Menu</button>
   <nav class="site-nav" id="siteNav">
     <a href="/how-it-works/">How it works</a>
@@ -34,22 +34,43 @@
 </header>
 
 <main>
-<section class="section">
-  <div class="container narrow">
-    <h1 class="script center">About us</h1>
-    <p class="lead">At Bike Box Hire, we believe your bike deserves the same care you put into every ride. We provide premium hard-shell bike box rentals designed for triathletes, road cyclists, and adventurers who want stress-free travel.</p>
-    <p>From Scotland to the start line, we make bike transport simple: easy online booking, local collection, pro packing services, and clear airline guidance.</p>
-    <p>Our mission? To give time poor athletes confidence, convenience, and peace of mind, so you can focus on your race, or adventure not your luggage and logistics.</p>
-    <p class="center" style="margin-top:32px"><a class="btn" href="/book/">Hire a bike box</a> <a class="btn btn--ghost" href="/contact/">Say hello</a></p>
+<section class="about section">
+  <div class="inner">
+    <div class="about__intro">
+      <div>
+        <h1 class="script">Hello</h1>
+        <p class="sub">At Bike Box Hire, we believe your bike deserves the same care you put into every ride. We provide premium hard-shell bike box rentals designed for triathletes, road cyclists, and adventurers who want stress-free travel.</p>
+        <p>From Scotland to the start line, we make bike transport simple: easy online booking, local collection, pro packing services, and clear airline guidance.</p>
+        <p>Our mission? To give time poor athletes confidence, convenience, and peace of mind, so you can focus on your race, or adventure not your luggage and logistics.</p>
+      </div>
+      <div class="frame"><img src="/img/photos/cyclist-blur.webp" alt="Cyclist riding fast, motion blurred" width="900" height="600"></div>
+    </div>
+    <img class="deco-chevron" src="/img/shapes/chevron.svg" alt="" aria-hidden="true" width="92" height="52">
+    <div class="about__links">
+      <img class="shape about__star" src="/img/shapes/star-scribble.svg" alt="" aria-hidden="true" width="162" height="121" loading="lazy">
+      <a class="btn btn--script" href="/pricing/">Pricing</a>
+      <a class="btn btn--script" href="/how-it-works/">How it Works</a>
+      <a class="btn btn--script" href="/faq/">FaQ</a>
+    </div>
+    <div class="about__collage">
+      <div class="shape zig"><img class="" src="/img/shapes/zigzag.svg" alt="" aria-hidden="true" width="379" height="383" loading="lazy"><img class="bicycle" src="/img/shapes/bicycle.svg" alt="" aria-hidden="true" width="72" height="49" loading="lazy"></div>
+      <img class="shape sticker" src="/img/photos/sticker.webp" alt="BikeBoxHire.io sticker" width="872" height="900" loading="lazy">
+      <img class="shape swoosh" src="/img/shapes/swoosh.svg" alt="" aria-hidden="true" width="508" height="455" loading="lazy">
+      <img class="shape athlete" src="/img/photos/athlete-box.webp" alt="Athlete with a BikeBoxHire.io bike box" width="900" height="900" loading="lazy">
+      <img class="shape blackblob" src="/img/shapes/blob-black.svg" alt="" aria-hidden="true" width="427" height="469" loading="lazy">
+      <a class="about__email" href="mailto:hello@bikeboxhire.io">hello@bikeboxhire.io</a>
+    </div>
   </div>
 </section>
 </main>
 
 <!-- ===== Site footer (same on every page) ===== -->
 <footer class="bbh-footer">
-  <div class="bbh-footer__band"><img src="/img/bbh-footer-tarmac.png" alt=""></div>
+  <div class="bbh-footer__band">
+    <img src="/img/photos/footer-road.webp" alt="" loading="lazy" width="2000" height="802">
+    <p class="wordmark">BIKEBOXHIRE<span class="dot">.</span>IO</p>
+  </div>
   <div class="bbh-footer__links">
-    <img class="bbh-footer__star" src="/img/bbh-star-left.png" alt="">
     <div class="bbh-footer__columns">
       <div class="bbh-footer__col">
         <h4>Bike Box Hire</h4>
@@ -68,13 +89,12 @@
         <ul>
           <li><a href="/about/">About</a></li>
           <li><a href="/contact/">Contact</a></li>
-          <li><a href="/terms/">Terms and Conditions</a></li>
+          <li><a href="/terms/">Terms</a></li>
         </ul>
       </div>
     </div>
-    <img class="bbh-footer__star" src="/img/bbh-star-right.png" alt="">
   </div>
-  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved.</div>
+  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved</div>
 </footer>
 <script>
   // Mobile menu toggle

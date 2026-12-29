@@ -13,14 +13,14 @@
 <meta property="og:url" content="https://bikeboxhire.io/how-it-works/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&family=Rubik+Dirt&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <link rel="icon" href="/img/logo.png">
 </head>
 <body>
 <!-- ===== Site header (same on every page) ===== -->
 <header class="site-header">
-  <a class="site-header__logo" href="/"><img src="/img/logo.png" alt="BikeBoxHire.io home"></a>
+  <a class="site-header__home" href="/" aria-label="BikeBoxHire.io home">BIKEBOXHIRE<span class="dot">.</span>IO</a>
   <button class="nav-toggle" aria-expanded="false" aria-controls="siteNav">Menu</button>
   <nav class="site-nav" id="siteNav">
     <a href="/how-it-works/" aria-current="page">How it works</a>
@@ -34,31 +34,44 @@
 </header>
 
 <main>
-<section class="section">
-  <div class="container narrow">
+<section class="hiw section">
+  <img class="shape splat" src="/img/shapes/splat-yellow.svg" alt="" aria-hidden="true" width="563" height="555" loading="lazy">
+  <img class="shape boxline" src="/img/shapes/box-outline.svg" alt="" aria-hidden="true" width="197" height="125" loading="lazy">
+  <img class="shape hand" src="/img/shapes/hand-yellow.svg" alt="" aria-hidden="true" width="353" height="435" loading="lazy">
+  <div class="inner">
     <h1 class="script center">How it works</h1>
     <ol class="steps">
-      <li><h3>Choose your Bike Box</h3>
-        <p>We keep it simple: Road/Gravel for road and gravel bikes, or TT/Aero bikes. Both are hard-shell for maximum protection, and every box includes a built-in GPS tracker, so travelling with your bike never means losing sight of it.</p></li>
-      <li><h3>Select your hire dates</h3>
-        <p>Choose a 7-day hire (£99) or a 10-day hire (£135). Need more time once you're away? Message us before your return date for a £15/day extension.</p></li>
-      <li><h3>Choose your collection point</h3>
-        <p>Pick up from a partner bike shop in Edinburgh or Glasgow, or from a storage locker in Edinburgh, whichever suits your route. We're adding more locations as we grow.</p></li>
-      <li><h3>Confirm and pay</h3>
-        <p>Your hire fee is taken in full at booking, plus a fully refundable £200 damage deposit. You'll get an instant confirmation with everything you need for collection day.</p></li>
-      <li><h3>Collect and go</h3>
-        <p>Show your booking confirmation number at your chosen shop or locker, and you're off. We'll send you a live GPS tracking link shortly after collection, so you always know where your box is.</p></li>
+      <li class="step"><span class="step__num" aria-hidden="true">1</span>
+        <div><h2>Choose your Bike Box</h2><p>We keep it simple: Road/Gravel for road and gravel bikes, or TT/Aero bikes. Both are hard-shell for maximum protection, and every box includes a built-in GPS tracker, so travelling with your bike never means losing sight of it.</p></div></li>
+      <li class="step"><span class="step__num" aria-hidden="true">2</span>
+        <div><h2>Select your hire dates</h2><p>Choose a 7-day hire (£99) or a 10-day hire (£135). Need more time once you're away? Message us before your return date for a £15/day extension.</p></div></li>
+      <li class="step"><span class="step__num" aria-hidden="true">3</span>
+        <div><h2>Choose your collection point</h2><p>Pick up from a partner bike shop in Edinburgh or Glasgow, or from a storage locker in Edinburgh, whichever suits your route. We're adding more locations as we grow.</p></div></li>
+      <li class="step"><span class="step__num" aria-hidden="true">4</span>
+        <div><h2>Confirm and pay</h2><p>Your hire fee is taken in full at booking. No deposit is taken from your account. Your card is saved securely with Stripe, and we only charge it (up to £200) if the box comes back damaged or late. You'll get an instant confirmation with everything you need for collection day.</p></div></li>
+      <li class="step"><span class="step__num" aria-hidden="true">5</span>
+        <div><h2>Collect and go</h2><p>Show your booking confirmation number at your chosen shop or locker, and you're off. We'll send you a live GPS tracking link shortly after collection, so you always know where your box is.</p></div></li>
     </ol>
-    <p class="center"><a class="btn" href="/book/">Hire a bike box</a></p>
+    <img class="deco-chevron" src="/img/shapes/chevron.svg" alt="" aria-hidden="true" width="92" height="52">
+    <div class="banner">
+      <img src="/img/photos/tt-rider.webp" alt="Triathlete riding a TT bike" width="1400" height="933" loading="lazy">
+      <div class="banner__inner">
+        <p class="wordmark" style="color:#fff">BIKEBOXHIRE<span class="dot">.</span>IO</p>
+        <a class="btn btn--yellow btn--script" href="/book/">get Started</a>
+      </div>
+      <div class="trail"><img class="shape " src="/img/shapes/dotted-trail.svg" alt="" aria-hidden="true" width="135" height="105" loading="lazy"></div>
+    </div>
   </div>
 </section>
 </main>
 
 <!-- ===== Site footer (same on every page) ===== -->
 <footer class="bbh-footer">
-  <div class="bbh-footer__band"><img src="/img/bbh-footer-tarmac.png" alt=""></div>
+  <div class="bbh-footer__band">
+    <img src="/img/photos/footer-road.webp" alt="" loading="lazy" width="2000" height="802">
+    <p class="wordmark">BIKEBOXHIRE<span class="dot">.</span>IO</p>
+  </div>
   <div class="bbh-footer__links">
-    <img class="bbh-footer__star" src="/img/bbh-star-left.png" alt="">
     <div class="bbh-footer__columns">
       <div class="bbh-footer__col">
         <h4>Bike Box Hire</h4>
@@ -77,13 +90,12 @@
         <ul>
           <li><a href="/about/">About</a></li>
           <li><a href="/contact/">Contact</a></li>
-          <li><a href="/terms/">Terms and Conditions</a></li>
+          <li><a href="/terms/">Terms</a></li>
         </ul>
       </div>
     </div>
-    <img class="bbh-footer__star" src="/img/bbh-star-right.png" alt="">
   </div>
-  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved.</div>
+  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved</div>
 </footer>
 <script>
   // Mobile menu toggle

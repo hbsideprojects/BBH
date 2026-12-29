@@ -13,14 +13,14 @@
 <meta property="og:url" content="https://bikeboxhire.io/contact/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&family=Rubik+Dirt&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Work+Sans:wght@400;500;600;700&family=Beth+Ellen&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css">
 <link rel="icon" href="/img/logo.png">
 </head>
 <body>
 <!-- ===== Site header (same on every page) ===== -->
 <header class="site-header">
-  <a class="site-header__logo" href="/"><img src="/img/logo.png" alt="BikeBoxHire.io home"></a>
+  <a class="site-header__home" href="/" aria-label="BikeBoxHire.io home">BIKEBOXHIRE<span class="dot">.</span>IO</a>
   <button class="nav-toggle" aria-expanded="false" aria-controls="siteNav">Menu</button>
   <nav class="site-nav" id="siteNav">
     <a href="/how-it-works/">How it works</a>
@@ -34,21 +34,29 @@
 </header>
 
 <main>
-<section class="section">
-  <div class="container narrow">
-    <h1 class="script center">Contact.</h1>
-    <p>Check our <a href="/faq/">FAQ page</a> first for quick answers on collection, GPS tracking, and deposits.</p>
-    <p>Still have a question about bookings, partnerships, or something else? We're here to help. Email <a href="mailto:hello@bikeboxhire.io">hello@bikeboxhire.io</a>, we aim to reply within 24 hours. Prefer face-to-face? Visit one of our partner cycling shops in Edinburgh or Glasgow.</p>
+<section class="contact section">
+  <img class="shape leaf" src="/img/shapes/leaf-yellow.svg" alt="" aria-hidden="true" width="414" height="273" loading="lazy">
+  <div class="inner contact__grid">
+    <div>
+      <h1 class="script">Contact.</h1>
+      <p>Check our <a href="/faq/">FAQ page</a> first for quick answers on collection, GPS tracking, and deposits.</p>
+      <p>Still have a question about bookings, partnerships, or something else? We're here to help. Email <a href="mailto:hello@bikeboxhire.io">hello@bikeboxhire.io</a>, we aim to reply within 24 hours. Prefer face-to-face? Visit one of our partner cycling shops in Edinburgh or Glasgow.</p>
 
-    <form class="form" id="contactForm" data-form-type="contact" novalidate style="margin-top:32px">
-      <div class="field"><label for="name">Name</label><input id="name" name="name" required></div>
-      <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" required></div>
-      <div class="field"><label for="message">Message</label><textarea id="message" name="message" required></textarea></div>
-      <!-- Spam trap: real people never see or fill this -->
-      <div class="hp" aria-hidden="true"><label>Leave empty<input name="website" tabindex="-1" autocomplete="off"></label></div>
-      <button class="btn" type="submit">Send message</button>
-      <div class="form-status" role="status"></div>
-    </form>
+      <form class="form" id="contactForm" data-form-type="contact" novalidate style="margin-top:32px">
+        <div class="field"><label for="name">Name</label><input id="name" name="name" required></div>
+        <div class="field"><label for="email">Email</label><input id="email" name="email" type="email" required></div>
+        <div class="field"><label for="message">Message</label><textarea id="message" name="message" required></textarea></div>
+        <!-- Spam trap: real people never see or fill this -->
+        <div class="hp" aria-hidden="true"><label>Leave empty<input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <button class="btn" type="submit">Send message</button>
+        <div class="form-status" role="status"></div>
+      </form>
+    </div>
+    <div class="contact__photos">
+      <img src="/img/photos/cyclist-track.webp" alt="Cyclist on a velodrome track" width="900" height="474">
+      <img src="/img/photos/vintage-team.webp" alt="Vintage cycling team photo" width="900" height="600" loading="lazy">
+      <img class="sticker" src="/img/photos/sticker.webp" alt="BikeBoxHire.io sticker" width="872" height="900" loading="lazy">
+    </div>
   </div>
 </section>
 <script src="/js/forms.js"></script>
@@ -56,9 +64,11 @@
 
 <!-- ===== Site footer (same on every page) ===== -->
 <footer class="bbh-footer">
-  <div class="bbh-footer__band"><img src="/img/bbh-footer-tarmac.png" alt=""></div>
+  <div class="bbh-footer__band">
+    <img src="/img/photos/footer-road.webp" alt="" loading="lazy" width="2000" height="802">
+    <p class="wordmark">BIKEBOXHIRE<span class="dot">.</span>IO</p>
+  </div>
   <div class="bbh-footer__links">
-    <img class="bbh-footer__star" src="/img/bbh-star-left.png" alt="">
     <div class="bbh-footer__columns">
       <div class="bbh-footer__col">
         <h4>Bike Box Hire</h4>
@@ -77,13 +87,12 @@
         <ul>
           <li><a href="/about/">About</a></li>
           <li><a href="/contact/">Contact</a></li>
-          <li><a href="/terms/">Terms and Conditions</a></li>
+          <li><a href="/terms/">Terms</a></li>
         </ul>
       </div>
     </div>
-    <img class="bbh-footer__star" src="/img/bbh-star-right.png" alt="">
   </div>
-  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved.</div>
+  <div class="bbh-footer__copyright">Copyright &copy; 2026 BBH ltd. All rights reserved</div>
 </footer>
 <script>
   // Mobile menu toggle
