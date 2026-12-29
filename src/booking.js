@@ -286,12 +286,13 @@ export async function bookingStatus(request, env) {
   await ensureSchema(env.DB);
   const q = new URL(request.url).searchParams;
   const row = await env.DB.prepare(
-    `SELECT k.ref, k.status, k.box_type, k.start_date, k.end_date, k.hire_days, k.price_pence,
+    `SELECT k.ref, k.status, k.box_type, k.start_date, k.end_date, k.hire_days, k.price_pence, k.pickup_code,
             l.name AS location_name, l.city, l.address
        FROM bookings k JOIN locations l ON l.id = k.location_id
       WHERE k.ref = ? AND k.stripe_session_id = ?`
   ).bind(q.get('ref') || '', q.get('session_id') || '').first();
   if (!row) return json({ error: 'Booking not found' }, 404);
+  if (row.status !== 'confirmed') row.pickup_code = null;
   return json({ ...row, box_name: BOX_TYPES[row.box_type] });
 }
 
@@ -311,9 +312,9 @@ export async function stripeWebhook(request, env) {
     }
     const updated = await env.DB.prepare(
       `UPDATE bookings SET status = 'confirmed', stripe_customer_id = ?, stripe_payment_intent_id = ?,
-              stripe_payment_method_id = ?
+              stripe_payment_method_id = ?, pickup_code = COALESCE(pickup_code, ?)
         WHERE id = ? AND status != 'confirmed' RETURNING id`
-    ).bind(session.customer || null, session.payment_intent || null, paymentMethod, bookingId).first();
+    ).bind(session.customer || null, session.payment_intent || null, paymentMethod, makePickupCode(), bookingId).first();
     // Only email once, even if Stripe sends the same event twice.
     if (updated) await sendBookingEmails(env, bookingId);
   }
@@ -326,6 +327,19 @@ export async function stripeWebhook(request, env) {
 }
 
 async function sendBookingEmails(env, bookingId) {
+  const k = await sendCustomerEmail(env, bookingId);
+  if (!k) return;
+  await sendEmail(env, {
+    to: env.NOTIFY_TO,
+    subject: `New booking ${k.ref}: ${BOX_TYPES[k.box_type]}, ${prettyDate(k.start_date)}`,
+    text: [...k.lines, `Physical box: ${k.box_label}`, `Customer: ${k.name}, ${k.email}, ${k.phone || 'no phone'}`].join('\n'),
+    replyTo: k.email,
+  });
+}
+
+// The customer's confirmation, with their pick-up code. Also used by
+// "Resend confirmation" in /admin.
+export async function sendCustomerEmail(env, bookingId) {
   const k = await env.DB.prepare(
     `SELECT k.*, l.name AS location_name, l.city, l.address, b.label AS box_label
        FROM bookings k JOIN locations l ON l.id = k.location_id JOIN boxes b ON b.id = k.box_id
@@ -334,6 +348,7 @@ async function sendBookingEmails(env, bookingId) {
   if (!k) return;
   const where = [k.location_name, k.address, k.city].filter(Boolean).join(', ');
   const lines = [
+    `Pick-up code: ${k.pickup_code}`,
     `Booking reference: ${k.ref}`,
     `Box: ${BOX_TYPES[k.box_type]}`,
     `Collect: ${prettyDate(k.start_date)}`,
@@ -346,25 +361,28 @@ async function sendBookingEmails(env, bookingId) {
     to: k.email,
     subject: `Your bike box is booked (${k.ref})`,
     text: [`Hi ${k.name},`, '', 'Thanks for booking with BikeBoxHire.io. Here are your details:', '', ...lines, '',
-      'Show your booking reference when you collect. We\'ll send your GPS tracking link shortly after collection.',
+      `How to collect: tap your phone on the BikeBoxHire.io tag on the box and type your pick-up code, ${k.pickup_code}. Use the same code when you drop it off. Keep it to yourself: it's what proves the box is yours.`,
+      'We\'ll send your GPS tracking link shortly after collection.',
       'Damage deposit: no money was taken. Your card is saved securely with Stripe and is only charged (up to £200) if the box is damaged or returned late, as set out in our Terms: https://bikeboxhire.io/terms/',
       'Need more time? Message us before your return date to extend for £15 per day.', '',
       'Questions? Just reply to this email.', '', 'BikeBoxHire.io'].join('\n'),
     html: `<p>Hi ${escapeHtml(k.name)},</p><p>Thanks for booking with BikeBoxHire.io. Here are your details:</p>
       <p>${lines.map(escapeHtml).join('<br>')}</p>
-      <p>Show your booking reference when you collect. We'll send your GPS tracking link shortly after collection.</p>
+      <p style="font-size:15px">Your pick-up code</p><p style="font-size:32px;font-weight:bold;letter-spacing:6px;margin:0 0 12px">${escapeHtml(k.pickup_code)}</p>
+      <p><strong>How to collect:</strong> tap your phone on the BikeBoxHire.io tag on the box and type this code. Use the same code when you drop it off. Keep it to yourself: it's what proves the box is yours.</p>
+      <p>We'll send your GPS tracking link shortly after collection.</p>
       <p><strong>Damage deposit:</strong> no money was taken. Your card is saved securely with Stripe and is only charged (up to £200) if the box is damaged or returned late, as set out in our <a href="https://bikeboxhire.io/terms/">Terms</a>.</p>
       <p>Need more time? Message us before your return date to extend for £15 per day.</p>
       <p>Questions? Just reply to this email.</p><p>BikeBoxHire.io</p>`,
     replyTo: env.NOTIFY_TO,
   });
+  return { ...k, lines };
+}
 
-  await sendEmail(env, {
-    to: env.NOTIFY_TO,
-    subject: `New booking ${k.ref}: ${BOX_TYPES[k.box_type]}, ${prettyDate(k.start_date)}`,
-    text: [...lines, `Physical box: ${k.box_label}`, `Customer: ${k.name}, ${k.email}, ${k.phone || 'no phone'}`].join('\n'),
-    replyTo: k.email,
-  });
+// Pick-up codes: 6 digits, easy to type on a phone keypad
+export function makePickupCode() {
+  const n = crypto.getRandomValues(new Uint32Array(1))[0] % 1000000;
+  return String(n).padStart(6, '0');
 }
 
 // Booking references like BBH-7K3P9Q (no 0/O/1/I to avoid confusion)

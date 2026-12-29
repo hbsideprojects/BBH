@@ -19,6 +19,7 @@ import { ensureSchema } from './db.js';
 import { recordEvent, EVENT_NAMES, sourceName, makeTagCode, setPin } from './nfc.js';
 import { stripe } from './stripe.js';
 import { escapeHtml as e } from './email.js';
+import { sendCustomerEmail, makePickupCode } from './booking.js';
 import { BOX_TYPES, HIRES, BUSY, WEEKDAYS, DEFAULT_OPEN_DAYS, addDays, pounds, todayUK, getRules, returnDate, dayList, openDays, blockedPeriods } from './booking.js';
 
 const TABS = [
@@ -129,11 +130,19 @@ async function handleAction(path, f, env) {
     const paid = get('paid') === 'no' ? 0 : HIRES[days];
     const ref = get('ref') || 'BBH-M' + Date.now().toString(36).toUpperCase().slice(-5);
     await db.prepare(
-      `INSERT INTO bookings (ref, status, box_id, location_id, box_type, start_date, end_date, hire_days, price_pence, name, email, phone, notes)
-       VALUES (?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO bookings (ref, status, box_id, location_id, box_type, start_date, end_date, hire_days, price_pence, name, email, phone, notes, pickup_code)
+       VALUES (?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(ref, box.id, box.location_id, box.type, start, end, days, paid,
-           get('name'), get('email'), get('phone'), ['Added by hand', get('notes')].filter(Boolean).join(': ')).run();
-    return `Added booking ${ref}: collect ${start}, return ${end}`;
+           get('name'), get('email'), get('phone'), ['Added by hand', get('notes')].filter(Boolean).join(': '), makePickupCode()).run();
+    return `Added booking ${ref}: collect ${start}, return ${end}. Pick-up code shown in Bookings; press "Resend confirmation" to email it.`;
+  }
+
+  if (path === '/admin/booking/resend') {
+    const k = await db.prepare(`SELECT * FROM bookings WHERE id = ? AND status = 'confirmed'`).bind(Number(get('id'))).first();
+    if (!k) throw new Error('Booking not found');
+    if (!k.pickup_code) await db.prepare(`UPDATE bookings SET pickup_code = ? WHERE id = ?`).bind(makePickupCode(), k.id).run();
+    await sendCustomerEmail(env, k.id);
+    return `${k.ref}: confirmation with pick-up code sent to ${k.email}`;
   }
 
   if (path === '/admin/booking/event') {
@@ -290,11 +299,12 @@ function bookingTable(rows, today, back, { actions = true } = {}) {
         : '<small>no saved card</small>';
       const act = k.status !== 'confirmed' ? '' :
         stepButtons(k, back) + '<br>' + charge + ' ' +
+        btn('/admin/booking/resend', k.id, 'Resend confirmation', back, `Email ${k.email} their confirmation and pick-up code again?`) + ' ' +
         btn('/admin/booking/cancel', k.id, 'Cancel', back, `Cancel ${k.ref}? This frees the box. Refund in Stripe separately.`);
       return `<tr class="${cls}"><td><strong>${e(k.ref)}</strong>${k.notes ? `<br><small>${e(k.notes)}</small>` : ''}</td><td>${statusPill(k, today)}</td>
         <td>${short(k.start_date)} → ${short(k.end_date)}<br><small>${k.hire_days} days</small></td>
         <td>${e(BOX_TYPES[k.box_type])}<br><small>${e(k.box_label)} @ ${e(k.location_name)}</small></td>
-        <td>${e(k.name)}<br><small>${e(k.email)} ${e(k.phone || '')}</small></td><td>${pounds(k.price_pence)}</td>${actions ? `<td>${act}</td>` : ''}</tr>
+        <td>${e(k.name)}<br><small>${e(k.email)} ${e(k.phone || '')}</small>${k.status === 'confirmed' ? `<br><small>Pick-up code: <strong>${e(k.pickup_code || 'none yet')}</strong></small>` : ''}</td><td>${pounds(k.price_pence)}</td>${actions ? `<td>${act}</td>` : ''}</tr>
         ${k.status === 'confirmed' ? `<tr class="${cls}"><td></td><td colspan="${actions ? 6 : 5}">${timeline(k)}</td></tr>` : ''}`;
     }).join('') + '</table>';
 }

@@ -70,7 +70,7 @@ blocked day, the return moves to the next open day at no extra charge.
 Every box and every collection point has a tag link, shown in /admin →
 Boxes & places. Write each one onto an NTAG215 sticker with NXP TagWriter.
 
-- Customer taps the box tag, types their booking ref or email: "collected"
+- Customer taps the box tag, types the 6-digit pick-up code from their confirmation email: "collected"
   (or "dropped off" on the way back). Then taps the counter tag to confirm
   the place.
 - Shop staff tap the box tag, enter the shop PIN once, and press

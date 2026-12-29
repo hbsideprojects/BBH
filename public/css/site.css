@@ -402,3 +402,7 @@ h1.script, h2.script, .heading { font-family: var(--script); font-weight: 400; f
 /* Text for search engines and screen readers, hidden on screen */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .about__collage .zig > img:first-child { width: 100%; }
+
+.pickup-code{border:2px solid #000;background:#fff;padding:16px 20px;margin:20px 0;max-width:420px}
+.pickup-code p{margin:0 0 6px}
+.pickup-code__num{font-family:var(--title);font-size:56px;letter-spacing:8px;line-height:1.1}

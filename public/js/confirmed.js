@@ -20,12 +20,14 @@
         }
         box.innerHTML = '<h1 class="script">You\'re booked!</h1>' +
           '<p class="lead">A confirmation email is on its way.</p>' +
+          (b.pickup_code ? '<div class="pickup-code"><p>Your pick-up code</p><p class="pickup-code__num">' + esc(b.pickup_code) + '</p>' +
+            '<p>When you collect, tap your phone on the tag on the box and type this code. Use it again when you drop off. It\'s in your email too.</p></div>' : '') +
           '<div class="details-list"><p><strong>Reference:</strong> ' + esc(b.ref) + '</p>' +
           '<p><strong>Box:</strong> ' + esc(b.box_name) + ', ' + esc(b.hire_days) + ' days</p>' +
           '<p><strong>Collect:</strong> ' + esc(pretty(b.start_date)) + '</p>' +
           '<p><strong>Return by:</strong> ' + esc(pretty(b.end_date)) + '</p>' +
           '<p><strong>Collection point:</strong> ' + esc([b.location_name, b.address, b.city].filter(Boolean).join(', ')) + '</p></div>' +
-          '<p>Show your reference when you collect. Questions? <a href="/contact/">Get in touch</a>.</p>';
+          '<p>Questions? <a href="/contact/">Get in touch</a>.</p>';
       })
       .catch(function () {
         box.innerHTML = '<h1 class="script">We couldn\'t find that booking</h1><p class="lead">If you\'ve paid, check your email for your confirmation, or contact <a href="mailto:hello@bikeboxhire.io">hello@bikeboxhire.io</a>.</p>';

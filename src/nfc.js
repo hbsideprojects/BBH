@@ -6,7 +6,7 @@
  * that opens bikeboxhire.io/p/<place code>. The codes are random, so the
  * links can't be guessed. Write them onto the stickers from /admin.
  *
- * Collecting:   customer taps the box, types their booking ref or email
+ * Collecting:   customer taps the box, types their 6-digit pick-up code (from the confirmation email)
  *               -> "collected". Then taps the counter tag -> "collected at <place>".
  * Dropping off: the same two taps -> "dropped off" and "dropped off at <place>".
  * Checking:     shop staff tap the box, enter the shop PIN once (the phone
@@ -143,11 +143,18 @@ export async function handleTag(request, env) {
 
   if (request.method === 'POST') {
     const form = await request.formData();
-    const key = String(form.get('key') || '').trim();
-    const matches = booking && key && (key.toUpperCase() === booking.ref || key.toLowerCase() === booking.email.toLowerCase());
+    const key = String(form.get('code') || '').replace(/\D/g, '');
+    // Stop anyone guessing codes: 10 wrong tries an hour per box
+    const recent = await env.DB.prepare(`SELECT COUNT(*) AS n FROM code_attempts WHERE box_id = ? AND at > datetime('now', '-1 hour')`).bind(box.id).first();
+    if (recent.n >= 10) {
+      return page('Too many tries', `<p>Too many wrong codes for this box. Please try again in an hour, or ask the shop staff to check it out for you.</p>${helpLine}`, 429);
+    }
+    // The code only works for the booking this box is on right now
+    const matches = booking && booking.pickup_code && key === booking.pickup_code;
     if (!matches) {
-      return page('Booking not found', `<p>We couldn't find a booking for this box with that reference or email today.</p>
-        <p>Check the reference in your confirmation email (it looks like BBH-7K3P9Q) and try again.</p>${customerForm(code)}${helpLine}`, 404);
+      await env.DB.prepare(`INSERT INTO code_attempts (box_id) VALUES (?)`).bind(box.id).run();
+      return page('Code not recognised', `<p>That code doesn't match a booking for this box today.</p>
+        <p>Check the 6-digit pick-up code in your confirmation email and try again.</p>${customerForm(code)}${lostLine}${helpLine}`, 404);
     }
     const event = booking.collected_at ? 'dropped_off' : 'collected';
     // A second tap soon after collecting is someone re-checking, not a drop-off
@@ -170,16 +177,18 @@ export async function handleTag(request, env) {
 
   // First visit after a tap
   const intro = booking && !booking.collected_at
-    ? '<p>Collecting your box? Enter your booking reference or email.</p>'
-    : booking ? '<p>Dropping off? Enter your booking reference or email.</p>'
-    : '<p>Enter your booking reference or email.</p>';
-  return page(`${BOX_TYPES[box.type]} bike box`, intro + customerForm(code) +
+    ? '<p>Collecting your box? Enter the pick-up code from your confirmation email.</p>'
+    : booking ? '<p>Dropping off? Enter the same pick-up code you used to collect.</p>'
+    : '<p>Enter the pick-up code from your confirmation email.</p>';
+  return page(`${BOX_TYPES[box.type]} bike box`, intro + customerForm(code) + lostLine +
     `<p class="small"><a href="/t/${code}/staff">Shop staff: check this box in or out</a></p>${helpLine}`);
 }
 
 const helpLine = '<p class="small">Need help? Email <a href="mailto:hello@bikeboxhire.io">hello@bikeboxhire.io</a>.</p>';
-const customerForm = (code) => `<form method="post" action="/t/${code}"><label>Booking reference or email
-  <input name="key" required autocomplete="email" autocapitalize="none" placeholder="BBH-… or you@email.com"></label><button>Confirm</button></form>`;
+const lostLine = '<p class="small">Lost your code? It\'s in your confirmation email and on the booking page you saw after paying. Otherwise the shop staff can check you in.</p>';
+const customerForm = (code) => `<form method="post" action="/t/${code}"><label for="code">Pick-up code</label>
+  <input id="code" name="code" class="code" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" placeholder="000000" autofocus>
+  <button>Confirm</button></form>`;
 
 async function placeTag(request, env, code) {
   const place = code && await env.DB.prepare(`SELECT * FROM locations WHERE tag_code = ?`).bind(code).first();
@@ -270,6 +279,6 @@ function page(title, body, status = 200, cookieHeader) {
 header{background:#000;color:#fff;padding:14px 20px;font-weight:700;letter-spacing:.06em}main{padding:22px 20px;max-width:520px;margin:0 auto}
 h1{font-size:22px;margin:0 0 12px}label{display:block;margin:14px 0 8px;font-weight:600}input{display:block;width:100%;box-sizing:border-box;font:inherit;padding:12px;border:1px solid #000;margin-top:6px;background:#fff}
 button{display:block;width:100%;font:inherit;padding:14px;margin:12px 0;background:#000;color:#fff;border:0;border-radius:3px}button.warn{background:#a1281b}
-.big{font-size:40px;margin:0}.small{font-size:14px;color:#555}a{color:#000}</style></head>
+.big{font-size:40px;margin:0}input.code{font-size:36px;letter-spacing:10px;text-align:center;padding:14px 8px;font-variant-numeric:tabular-nums}.small{font-size:14px;color:#555}a{color:#000}</style></head>
 <body><header>BIKEBOXHIRE.IO</header><main><h1>${e(title)}</h1>${body}</main></body></html>`, { status, headers });
 }

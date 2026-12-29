@@ -87,6 +87,10 @@ const SCHEMA = [
   // Wrong shop PINs, to lock out guessing (10 tries an hour per place)
   `CREATE TABLE IF NOT EXISTS pin_attempts (
      location_id INTEGER NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`,
+
+  // Wrong pick-up codes typed on a box's tag page (10 tries an hour per box)
+  `CREATE TABLE IF NOT EXISTS code_attempts (
+     box_id INTEGER NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')))`,
 ];
 
 // Columns added after the first version. Adding a column that already
@@ -102,6 +106,7 @@ const ADDED_COLUMNS = [
   `ALTER TABLE locations ADD COLUMN pin_hash TEXT`,           // shop staff PIN, hashed
   `ALTER TABLE bookings ADD COLUMN dropped_off_at TEXT`,      // customer says it's back (tap)
   `ALTER TABLE bookings ADD COLUMN return_condition TEXT`,    // 'ok' or 'damaged' once checked
+  `ALTER TABLE bookings ADD COLUMN pickup_code TEXT`,         // 6 digits, typed after tapping the box
 ];
 
 let ready = false;
