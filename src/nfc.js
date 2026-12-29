@@ -58,6 +58,14 @@ export async function recordEvent(env, bookingId, event, source, { locationId = 
               collected_at = COALESCE(collected_at, datetime('now')), dropped_off_at = COALESCE(dropped_off_at, datetime('now'))
         WHERE id = ?`
     ).bind(event === 'checked_ok' ? 'ok' : 'damaged', bookingId).run();
+    // The box now lives where it was returned (shared pool)
+    const k = await db.prepare(`SELECT k.box_id, k.location_id, b.location_id AS was FROM bookings k JOIN boxes b ON b.id = k.box_id WHERE k.id = ?`).bind(bookingId).first();
+    if (k && k.was !== k.location_id) {
+      await db.batch([
+        db.prepare(`UPDATE boxes SET location_id = ? WHERE id = ?`).bind(k.location_id, k.box_id),
+        db.prepare(`INSERT INTO box_moves (box_id, from_location_id, to_location_id, note) VALUES (?, ?, ?, 'Returned here by a customer')`).bind(k.box_id, k.was, k.location_id),
+      ]);
+    }
     await checkInEmails(env, bookingId, event, note);
   }
 }

@@ -5,6 +5,9 @@
  *  1. The booking page asks /api/booking-options for locations and rules.
  *  2. As the customer picks a box type, hire length and date, the page asks
  *     /api/calendar which days have a free box at the chosen collection point.
+ *     All boxes are one shared pool (Hugo, 29 Dec 2026): a place can be
+ *     booked if a box is there, or if Hugo can move one there in time
+ *     (see "Shared pool" below).
  *  3. On "Continue to payment", /api/checkout reserves one specific box for
  *     35 minutes (status "pending") and sends the customer to Stripe.
  *     Stripe takes the hire fee and saves the card for any damage charge.
@@ -30,12 +33,14 @@ export const DEFAULT_OPEN_DAYS = { locker: [1, 4, 5], shop: [1, 2, 3, 4, 5, 6] }
 export const DEFAULT_HOURS = { locker: '08:00-20:00', shop: '10:00-17:00' };
 
 export async function getRules(env) {
-  let mine = null;
+  let saved = {};
   try {
-    mine = await env.DB.prepare(`SELECT value FROM settings WHERE key = 'my_days'`).first();
+    const { results } = await env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('my_days', 'move_notice_days')`).all();
+    saved = Object.fromEntries(results.map((x) => [x.key, x.value]));
   } catch { /* settings table not there yet */ }
   return {
-    myDays: parseDays(mine?.value ?? '1,4,5'),              // days Hugo can move boxes
+    myDays: parseDays(saved.my_days ?? '1,4,5'),            // days Hugo can move boxes
+    moveNoticeDays: Number(saved.move_notice_days ?? 5),    // notice needed when a box has to be moved for a booking
     turnaroundDays: Number(env.TURNAROUND_DAYS ?? 1),       // days to check & clean between hires
     minNoticeDays: Number(env.MIN_NOTICE_DAYS ?? 1),        // earliest collection = today + this
     maxAheadDays: 365,
@@ -155,6 +160,112 @@ export const BUSY = `EXISTS (
     AND date(k.end_date, '+' || ?3 || ' days') > ?1
 )`;
 
+// ---------- Shared pool ----------
+// Any open collection point can be booked if a box of that type is
+// already there, or if Hugo can move one there: the collection must be at
+// least moveNoticeDays away, and there must be one of his days (Settings)
+// between the box becoming free and the day before collection, when both
+// places are open (lockers: any of his days) and not blocked. A booking
+// also mustn't strand the box's next booking somewhere he can't reach in
+// time. Boxes already in the right place are used first, to save driving.
+
+const isOpen = (loc, d) => loc.kind === 'locker' || openDays(loc).includes(weekday(d));
+/** The latest day from..to that Hugo can move a box from src to dest, or null. */
+export function moveDay(from, to, src, dest, r, periods) {
+  for (let d = to; d >= from; d = addDays(d, -1)) {
+    if (r.myDays.includes(weekday(d)) && isOpen(src, d) && isOpen(dest, d) &&
+        !blockedOn(periods, src.id, d) && !blockedOn(periods, dest.id, d)) return d;
+  }
+  return null;
+}
+
+/** Bookings that hold boxes: paid ones, and checkouts in progress. */
+const HOLDING = `(status = 'confirmed' OR (status = 'pending' AND created_at > datetime('now', '-${PENDING_MINUTES} minutes')))`;
+
+/** Everything the pool check needs for one box type, loaded once. */
+async function poolData(env, type, from, to) {
+  const db = env.DB;
+  const [{ results: boxes }, { results: locs }, { results: bookings }] = await Promise.all([
+    db.prepare(`SELECT * FROM boxes WHERE active = 1 AND type = ?`).bind(type).all(),
+    db.prepare(`SELECT * FROM locations`).all(),
+    db.prepare(`SELECT id, box_id, location_id, start_date, end_date, returned_at, collected_at FROM bookings
+                 WHERE ${HOLDING} AND box_type = ? AND end_date >= date(?, '-60 days') ORDER BY start_date`).bind(type, todayUK()).all(),
+  ]);
+  const periods = await blockedPeriods(env, todayUK(), addDays(to, 30));
+  return { boxes, locs: Object.fromEntries(locs.map((l) => [l.id, l])), bookings, periods };
+}
+
+/**
+ * Can this box take a hire at loc from start to end? Returns the number
+ * of moves it needs (0, 1 or 2), or -1 if it can't.
+ */
+function boxFits(box, data, loc, start, end, r, today) {
+  const t = r.turnaroundDays;
+  const mine = data.bookings.filter((k) => k.box_id === box.id);
+  // Never double-book: same rule as BUSY
+  if (mine.some((k) => k.start_date < addDays(end, t) && addDays(k.end_date, t) > start)) return -1;
+  const open = mine.filter((k) => !k.returned_at);
+  const prev = open.filter((k) => k.start_date < start).at(-1);
+  const next = open.find((k) => k.start_date > start);
+  const soonest = addDays(today, 1);
+  let moves = 0;
+  // Where the box is just before this hire, and from when it's free
+  const pos = data.locs[prev ? prev.location_id : box.location_id];
+  const free = prev ? addDays(prev.end_date, t) : soonest;
+  if (pos.id !== loc.id) {
+    if (start < addDays(today, r.moveNoticeDays)) return -1;
+    if (!moveDay(free > soonest ? free : soonest, addDays(start, -1), pos, loc, r, data.periods)) return -1;
+    moves++;
+  }
+  // And it must still reach its next booking in time
+  if (next && next.location_id !== loc.id) {
+    const after = addDays(end, t);
+    if (!moveDay(after > soonest ? after : soonest, addDays(next.start_date, -1), loc, data.locs[next.location_id], r, data.periods)) return -1;
+    moves++;
+  }
+  return moves;
+}
+
+/** Boxes that can take this hire, best first (fewest moves, then already there). */
+function poolCandidates(data, loc, start, end, r, today) {
+  return data.boxes.map((b) => ({ b, moves: boxFits(b, data, loc, start, end, r, today) }))
+    .filter((x) => x.moves >= 0)
+    .sort((x, y) => x.moves - y.moves || (y.b.location_id === loc.id) - (x.b.location_id === loc.id) || x.b.id - y.b.id);
+}
+
+/**
+ * Every move Hugo has to make for the bookings on the books, in date order:
+ * { box, from, to, by (latest day he can do it, or null), freeFrom, ref, collect }.
+ */
+export async function plannedMoves(env) {
+  const db = env.DB, today = todayUK();
+  const r = await getRules(env);
+  const [{ results: boxes }, { results: locRows }, { results: bookings }] = await Promise.all([
+    db.prepare(`SELECT * FROM boxes WHERE active = 1`).all(),
+    db.prepare(`SELECT * FROM locations`).all(),
+    db.prepare(`SELECT id, ref, box_id, location_id, start_date, end_date, collected_at FROM bookings
+                 WHERE status = 'confirmed' AND returned_at IS NULL ORDER BY start_date`).all(),
+  ]);
+  const locs = Object.fromEntries(locRows.map((l) => [l.id, l]));
+  const last = bookings.reduce((m, k) => (k.start_date > m ? k.start_date : m), today);
+  const periods = await blockedPeriods(env, today, addDays(last, 1));
+  const moves = [];
+  for (const box of boxes) {
+    let pos = locs[box.location_id], free = today;
+    for (const k of bookings.filter((x) => x.box_id === box.id)) {
+      const started = k.collected_at || k.start_date <= today;
+      if (!started && k.location_id !== pos.id) {
+        const to = locs[k.location_id];
+        moves.push({ box, from: pos, to, freeFrom: free, ref: k.ref, collect: k.start_date,
+          by: moveDay(free > today ? free : today, addDays(k.start_date, -1), pos, to, r, periods) });
+      }
+      pos = locs[k.location_id];
+      free = addDays(k.end_date, r.turnaroundDays);
+    }
+  }
+  return moves.sort((x, y) => (x.by || x.collect).localeCompare(y.by || y.collect));
+}
+
 // ---------- Public API ----------
 
 export async function bookingOptions(env) {
@@ -192,17 +303,8 @@ export async function calendar(request, env) {
   if (from < today) from = today;
   const to = addDays(from, 70);
 
-  const { results: boxes } = await env.DB.prepare(
-    `SELECT b.id FROM boxes b JOIN locations l ON l.id = b.location_id
-      WHERE b.active = 1 AND l.active = 1 AND b.type = ? AND b.location_id = ?`
-  ).bind(type, locationId).all();
-  const { results: taken } = boxes.length ? await env.DB.prepare(
-    `SELECT box_id, start_date, end_date FROM bookings
-      WHERE box_id IN (${boxes.map(() => '?').join(',')})
-        AND (status = 'confirmed' OR (status = 'pending' AND created_at > datetime('now', '-${PENDING_MINUTES} minutes')))
-        AND end_date >= date(?, '-30 days') AND start_date <= date(?, '+30 days')`
-  ).bind(...boxes.map((b) => b.id), from, to).all() : { results: [] };
-  const periods = await blockedPeriods(env, from, addDays(to, days + 14));
+  const data = await poolData(env, type, from, addDays(to, days + 14));
+  const periods = data.periods;
 
   const dates = {}, returns = {};
   for (let d = from; d <= to; d = addDays(d, 1)) {
@@ -210,10 +312,7 @@ export async function calendar(request, env) {
     if (blockedOn(periods, locationId, d)) { dates[d] = 0; continue; }
     const end = returnDate(d, days, loc, periods);
     returns[d] = end;
-    // Same rule as BUSY below: a hire blocks its box until return day + turnaround
-    const t = r.turnaroundDays;
-    dates[d] = boxes.filter((b) => !taken.some((k) => k.box_id === b.id &&
-      k.start_date < addDays(end, t) && addDays(k.end_date, t) > d)).length;
+    dates[d] = poolCandidates(data, loc, d, end, r, today).length;
   }
   return json({ from, to, earliest, latest, days, dates, returns, openDayNames: dayList(open) });
 }
@@ -245,16 +344,21 @@ export async function checkout(request, env) {
   const price = HIRES[req.days];   // price always comes from the hire length, never from the browser
   const ref = makeRef();
 
-  // Reserve one free box in a single step, so two people can't get the same box.
-  const reserved = await env.DB.prepare(
-    `INSERT INTO bookings (ref, status, box_id, location_id, box_type, start_date, end_date, hire_days, price_pence, name, email, phone)
-     SELECT ?5, 'pending', b.id, b.location_id, b.type, ?1, ?2, ?6, ?7, ?8, ?9, ?10
-       FROM boxes b JOIN locations l ON l.id = b.location_id
-      WHERE b.active = 1 AND l.active = 1 AND b.type = ?4 AND b.location_id = ?11 AND NOT ${BUSY}
-      LIMIT 1
-     RETURNING id`
-  ).bind(req.start, end, r.turnaroundDays, req.type, ref, req.days, price,
-         req.name, req.email, req.phone, req.locationId).first();
+  // Pick the best box from the shared pool, then reserve it in one step
+  // (NOT BUSY), so two people can't get the same box. If someone beat us
+  // to it, try the next one.
+  const data = await poolData(env, req.type, req.start, addDays(end, 30));
+  let reserved = null;
+  for (const { b } of poolCandidates(data, loc, req.start, end, r, todayUK())) {
+    reserved = await env.DB.prepare(
+      `INSERT INTO bookings (ref, status, box_id, location_id, box_type, start_date, end_date, hire_days, price_pence, name, email, phone)
+       SELECT ?5, 'pending', b.id, ?11, b.type, ?1, ?2, ?6, ?7, ?8, ?9, ?10
+         FROM boxes b WHERE b.id = ?4 AND b.active = 1 AND NOT ${BUSY}
+       RETURNING id`
+    ).bind(req.start, end, r.turnaroundDays, b.id, ref, req.days, price,
+           req.name, req.email, req.phone, loc.id).first();
+    if (reserved) break;
+  }
 
   if (!reserved) {
     return json({ error: 'Sorry, that box has just been booked for those dates. Please try another date or collection point.' }, 409);
@@ -352,10 +456,15 @@ export async function stripeWebhook(request, env) {
 async function sendBookingEmails(env, bookingId, origin) {
   const k = await sendCustomerEmail(env, bookingId, origin);
   if (!k) return;
+  // Shared pool: tell Hugo if he has to move a box for this booking
+  const move = (await plannedMoves(env)).find((m) => m.ref === k.ref);
+  const moveNote = move ? ['', move.by
+    ? `MOVE NEEDED: take ${move.box.label} from ${move.from.name} to ${move.to.name} by ${prettyDate(move.by)}. It's on the Stock to-do list in /admin.`
+    : `MOVE NEEDED: take ${move.box.label} from ${move.from.name} to ${move.to.name} before ${prettyDate(move.collect)}. None of your days fit, so arrange it by hand.`] : [];
   await sendEmail(env, {
     to: env.NOTIFY_TO,
-    subject: `New booking ${k.ref}: ${BOX_TYPES[k.box_type]}, ${prettyDate(k.start_date)}`,
-    text: [...k.lines, `Physical box: ${k.box_label}`, `Customer: ${k.name}, ${k.email}, ${k.phone || 'no phone'}`].join('\n'),
+    subject: `New booking ${k.ref}: ${BOX_TYPES[k.box_type]}, ${prettyDate(k.start_date)}${move ? ' (box to move)' : ''}`,
+    text: [...k.lines, `Physical box: ${k.box_label}`, `Customer: ${k.name}, ${k.email}, ${k.phone || 'no phone'}`, ...moveNote].join('\n'),
     replyTo: k.email,
   });
 }

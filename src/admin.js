@@ -22,7 +22,7 @@ import { ensureSchema } from './db.js';
 import { recordEvent, EVENT_NAMES, sourceName, makeTagCode, setPin } from './nfc.js';
 import { stripe } from './stripe.js';
 import { escapeHtml as e } from './email.js';
-import { sendCustomerEmail, openHours, DEFAULT_HOURS } from './booking.js';
+import { sendCustomerEmail, openHours, DEFAULT_HOURS, plannedMoves } from './booking.js';
 import { makePickupCode } from './tokens.js';
 import { VIDEO_SETTING, parseVideos } from './myhire.js';
 import { BOX_TYPES, HIRES, BUSY, WEEKDAYS, DEFAULT_OPEN_DAYS, addDays, pounds, todayUK, getRules, returnDate, dayList, openDays, blockedPeriods } from './booking.js';
@@ -254,9 +254,11 @@ async function handleAction(path, f, env, origin) {
   if (path === '/admin/settings') {
     const days = f.getAll('my_day').map(Number).filter((n) => n >= 0 && n <= 6);
     if (!days.length) throw new Error('Pick at least one day');
-    await db.prepare(`INSERT INTO settings (key, value) VALUES ('my_days', ?)
-                      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(days.join(',')).run();
-    return `Saved: you move boxes on ${dayList(days)}`;
+    const notice = Number(get('move_notice_days'));
+    if (!Number.isInteger(notice) || notice < 1 || notice > 30) throw new Error('Notice must be 1 to 30 days');
+    await db.batch(['my_days', 'move_notice_days'].map((key, i) => db.prepare(
+      `INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(key, i ? String(notice) : days.join(','))));
+    return `Saved: you move boxes on ${dayList(days)}, with ${notice} days' notice for bookings that need a move`;
   }
 
   throw new Error('Unknown action');
@@ -431,17 +433,16 @@ async function dashboard(env, params) {
 
 /**
  * Where every box is and what happens to it next. Used by the Dashboard
- * and the Stock tab. A move is needed when the next customer collects from
- * a different place than where the box is kept; the "do by" date is the
- * latest of Hugo's days (Settings) before that collection, from when the
- * box is free, when the destination is open (lockers: any of his days).
+ * and the Stock tab. Moves come from plannedMoves (booking.js): a move is
+ * needed whenever a box's next booking is somewhere other than where it
+ * will be; "do by" is the latest of Hugo's days that works.
  */
 async function boxStates(env, today) {
   const db = env.DB;
-  const r = await getRules(env);
-  const [{ results: boxes }, { results: locs }] = await Promise.all([
+  const [{ results: boxes }, { results: locs }, moves] = await Promise.all([
     db.prepare(`SELECT b.*, l.name AS location_name, l.kind AS location_kind FROM boxes b JOIN locations l ON l.id = b.location_id ORDER BY b.active DESC, b.type, b.label`).all(),
     db.prepare(`SELECT * FROM locations`).all(),
+    plannedMoves(env),
   ]);
   const states = [];
   for (const b of boxes) {
@@ -453,20 +454,10 @@ async function boxStates(env, today) {
           WHERE k.box_id = ? AND k.status = 'confirmed' AND k.start_date > ? ORDER BY k.start_date LIMIT 1`).bind(b.id, today).first(),
     ]);
     const status = !b.active ? 'off' : !out ? 'in' : out.dropped_off_at ? 'check' : 'hire';
-    let move = null;
-    if (b.active && next && next.location_id !== b.location_id) {
-      const dest = locs.find((l) => l.id === next.location_id);
-      const freeFrom = out && out.end_date > today ? out.end_date : today;
-      let by = null;
-      for (let d = addDays(next.start_date, -1); d >= freeFrom; d = addDays(d, -1)) {   // by the day before
-        const wd = new Date(d + 'T00:00:00Z').getUTCDay();
-        if (r.myDays.includes(wd) && (dest.kind === 'locker' || openDays(dest).includes(wd))) { by = d; break; }
-      }
-      move = { to: dest, by, freeFrom, ref: next.ref, collect: next.start_date };
-    }
+    const move = moves.find((m) => m.box.id === b.id) || null;
     states.push({ b, out, next, status, move });
   }
-  return { states, locs };
+  return { states, locs, moves };
 }
 
 const STOCK_STATUS = {
@@ -495,7 +486,8 @@ async function whereTable(env, today) {
 // ---------- Stock: every box, totals, moves to do, move history ----------
 async function stock(env) {
   const db = env.DB, today = todayUK();
-  const { states, locs } = await boxStates(env, today);
+  const { states, locs, moves } = await boxStates(env, today);
+  const r = await getRules(env);
   const { results: history } = await db.prepare(
     `SELECT m.*, b.label, f.name AS from_name, t.name AS to_name FROM box_moves m JOIN boxes b ON b.id = m.box_id
        LEFT JOIN locations f ON f.id = m.from_location_id JOIN locations t ON t.id = m.to_location_id ORDER BY m.at DESC, m.id DESC LIMIT 40`).all();
@@ -514,7 +506,7 @@ async function stock(env) {
       <td><strong>${count((s) => s.b.location_id === l.id)}</strong></td>
       <td>${count((s) => s.b.location_id === l.id && s.status === 'in')}</td></tr>`).join('');
 
-  const todo = active.filter((s) => s.move).sort((x, y) => (x.move.by || x.move.collect).localeCompare(y.move.by || y.move.collect));
+  const todo = moves.map((m) => ({ ...states.find((s) => s.b.id === m.box.id), move: m }));
   const recent = (id) => history.filter((h) => h.box_id === id).slice(0, 3)
     .map((h) => `<small>${short(h.at.slice(0, 10))}: ${h.from_name ? `${e(h.from_name)} → ` : ''}${e(h.to_name)}${h.note ? ` (${e(h.note)})` : ''}</small>`).join('<br>');
 
@@ -528,18 +520,18 @@ async function stock(env) {
   </div>
 
   <h2>Moves to do</h2>
-  <small>A booking collects from a different place than where its box is kept. Do the move by the date shown, then press "Done".</small>
+  <small>All boxes are one shared pool, so a booking can be at a place where its box isn't. Do each move by the date shown (one of your days, with both places open), then press "Done: moved".</small>
   ${todo.length ? `<table><tr><th>Do by</th><th>Box</th><th>From → to</th><th>Why</th><th></th></tr>${todo.map((s) => `<tr>
       <td><strong>${s.move.by ? short(s.move.by) : '<span style="color:#a1281b">No day fits</span>'}</strong></td>
       <td>${e(s.b.label)}<br><small>${e(BOX_TYPES[s.b.type])}</small></td>
-      <td>${s.status === 'in' ? e(s.b.location_name) : nowText(s, today)} → <strong>${e(s.move.to.name)}</strong></td>
+      <td>${e(s.move.from.name)} → <strong>${e(s.move.to.name)}</strong>${s.status === 'in' && s.move.from.id === s.b.location_id ? '' : `<br><small>${s.move.freeFrom > today ? `Free from ${short(s.move.freeFrom)}` : nowText(s, today)}</small>`}</td>
       <td>${e(s.move.ref)} collects ${short(s.move.collect)}${s.move.by ? '' : `<br><small>None of your days fit between ${short(s.move.freeFrom)} and ${short(s.move.collect)}</small>`}</td>
-      <td><form method="post" action="/admin/box/move" class="inline"><input type="hidden" name="id" value="${s.b.id}"><input type="hidden" name="back" value="stock">
-        <input type="hidden" name="location_id" value="${s.move.to.id}"><input type="hidden" name="note" value="For ${e(s.move.ref)}"><button class="dark">Done: moved</button></form></td></tr>`).join('')}</table>`
+      <td>${s.status === 'in' && s.move.from.id === s.b.location_id ? `<form method="post" action="/admin/box/move" class="inline"><input type="hidden" name="id" value="${s.b.id}"><input type="hidden" name="back" value="stock">
+        <input type="hidden" name="location_id" value="${s.move.to.id}"><input type="hidden" name="note" value="For ${e(s.move.ref)}"><button class="dark">Done: moved</button></form>` : '<small>After it comes back</small>'}</td></tr>`).join('')}</table>`
     : '<div class="empty">Nothing to move.</div>'}
 
   <h2>Totals by place</h2>
-  <small>Where each box is kept between hires. Customers can book a box at the place it's kept.</small>
+  <small>Where each box is now (boxes with customers count at the place they were collected from, where they come back to). Customers can book any open place: straight away if a box is there, or with ${r.moveNoticeDays} days' notice if you'd need to move one.</small>
   <table><tr><th>Place</th>${types.map((t) => `<th>${e(BOX_TYPES[t])}</th>`).join('')}<th>Total</th><th>Ready now</th></tr>${totalRows}
     <tr><td><strong>All places</strong></td>${types.map((t) => `<td><strong>${count((s) => s.b.type === t)}</strong></td>`).join('')}<td><strong>${active.length}</strong></td><td><strong>${count((s) => s.status === 'in')}</strong></td></tr></table>
 
@@ -787,7 +779,10 @@ async function settings(env) {
   <p class="muted">Used for "needs moving" suggestions on the Dashboard, so you're never asked to move a box on a day you can't do.
    Collection and return days are set for each collection point under <a href="/admin?tab=inventory">Boxes &amp; places</a>.</p>
   <form method="post" action="/admin/settings" class="add"><input type="hidden" name="back" value="settings">
-    ${dayBoxes('my_day', r.myDays)} <button class="dark">Save</button></form>
+    ${dayBoxes('my_day', r.myDays)}<br>
+    <label>Notice for bookings that need a box moving: <input type="number" name="move_notice_days" min="1" max="30" value="${r.moveNoticeDays}" style="width:70px"> days</label>
+    <small>All boxes are one shared pool. A customer can book any open place: straight away if a box of that type is there, or with this much notice if you'd need to move one (on one of the days above).</small><br>
+    <button class="dark">Save</button></form>
   <h2>Fixed rules</h2>
   <table><tr><td>Prices</td><td>${Object.entries(HIRES).map(([d, p]) => `${d} days: ${pounds(p)}`).join(' · ')}</td></tr>
    <tr><td>Return day</td><td>Same weekday for a 7-day hire (Monday → next Monday), three weekdays later for a 10-day hire (Monday → Thursday).
