@@ -15,7 +15,7 @@ import { ensureSchema } from './db.js';
 import { stripe, verifyWebhook } from './stripe.js';
 import { sendEmail, escapeHtml } from './email.js';
 
-export const HIRES = { 7: 9995, 10: 13500 };               // days -> price in pence
+export const HIRES = { 7: 9900, 10: 13500 };               // days -> price in pence
 export const BOX_TYPES = { 'road-gravel': 'Road & Gravel', 'tt-aero': 'TT & Triathlon' };
 const PENDING_MINUTES = 35;                                 // Stripe checkout lasts 30
 
